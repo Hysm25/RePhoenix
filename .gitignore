@@ -1,0 +1,87 @@
+# RePhoenix repository hygiene
+# Never commit user-supplied ROMs or copyrighted extracted/generated game content.
+
+# Nintendo DS / related source images
+*.nds
+*.srl
+*.dsi
+*.cia
+*.3ds
+
+# Local source material, imports, extracted data, and generated content
+/source/
+/local/
+/local_content/
+/extracted/
+/generated/
+/imports/
+/assets/generated/
+/assets/local/
+/content/generated/
+/content/imported/
+/content/local/
+
+# Saves and recovery backups
+*.sav
+*.save
+*.sav.bak
+/saves/
+
+# Godot local caches, editor state, and export/signing configuration
+.godot/
+.godot_user/
+export_presets.cfg
+
+# Signing material and credentials
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+/secrets/
+/credentials/
+.env
+.env.*
+*.token
+
+# Builds, exports, packages, and logs
+/build/
+/builds/
+/export/
+/exports/
+/dist/
+/releases/
+/artifacts/
+*.apk
+*.aab
+*.pck
+*.exe
+*.msi
+*.dmg
+*.log
+
+# User-installed packs, mods, language packs, and archives
+/mods/
+/packs/
+/language_packs/
+*.rpmod
+*.zip
+
+# Python/tool caches and local virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS/editor/temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.tmp
+*.temp
+*~
+.idea/
+.vscode/
