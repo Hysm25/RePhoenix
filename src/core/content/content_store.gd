@@ -9,8 +9,9 @@ const NdsCodecScript := preload("res://src/core/import/nds_codec.gd")
 const DEFAULT_ROOT_DIR := "user://imported/agyp_v0"
 const DEFAULT_STAGING_ROOT := "user://staging"
 const MANIFEST_NAME := "manifest.json"
+const BACKUP_SUFFIX := ".prev_bak"
 const SCHEMA_VERSION := 1
-const IMPORTER_VERSION := "2b.1"
+const IMPORTER_VERSION := "2c.1"
 
 const STATUS_READY := "ready"
 const STATUS_NOT_IMPORTED := "not_imported"
@@ -23,11 +24,13 @@ var _manifest: Dictionary = {}
 var _status_code: String = STATUS_NOT_IMPORTED
 var _status_message: String = "No imported game content found. Select a supported .nds ROM to import."
 var _last_issues: PackedStringArray = PackedStringArray()
+var _recovery_notice: String = ""
 
 
 func _init(root_dir: String = DEFAULT_ROOT_DIR, staging_root: String = DEFAULT_STAGING_ROOT) -> void:
 	_root_dir = root_dir.trim_suffix("/")
 	_staging_root = staging_root.trim_suffix("/")
+	recover_interrupted_commit()
 	refresh_status()
 
 
@@ -61,6 +64,67 @@ func get_status_message() -> String:
 
 func get_last_issues() -> PackedStringArray:
 	return _last_issues.duplicate()
+
+
+func get_recovery_notice() -> String:
+	return _recovery_notice
+
+
+func clear_recovery_notice() -> void:
+	_recovery_notice = ""
+
+
+func get_backup_dir() -> String:
+	return _root_dir + BACKUP_SUFFIX
+
+
+func recover_interrupted_commit() -> Dictionary:
+	var backup_dir := get_backup_dir()
+	var abs_live := ProjectSettings.globalize_path(_root_dir)
+	var abs_backup := ProjectSettings.globalize_path(backup_dir)
+	var has_live := DirAccess.dir_exists_absolute(abs_live)
+	var has_backup := DirAccess.dir_exists_absolute(abs_backup)
+
+	if not has_backup:
+		return {"recovered": false, "action": "none"}
+
+	if not has_live:
+		var bak_check := verify_store_dir(backup_dir, true)
+		if bool(bak_check.get("ok", false)):
+			var err := DirAccess.rename_absolute(abs_backup, abs_live)
+			if err == OK:
+				_recovery_notice = "Recovered your previous valid game content after an interrupted update."
+				return {"recovered": true, "action": "restored_missing_live"}
+			_recovery_notice = "Found a valid backup after an interrupted update, but could not restore it (error %d)." % err
+			return {"recovered": false, "action": "restore_failed", "error": err}
+		_recovery_notice = "An interrupted update left an unusable backup. Please re-import from your ROM."
+		return {"recovered": false, "action": "corrupt_backup_only"}
+
+	var live_check := verify_store_dir(_root_dir, false)
+	if bool(live_check.get("ok", false)):
+		remove_tree_recursive(backup_dir)
+		return {"recovered": true, "action": "removed_stale_backup"}
+
+	# Live exists but looks incomplete/corrupt: restore backup only if backup passes deep check.
+	var bak_deep := verify_store_dir(backup_dir, true)
+	if bool(bak_deep.get("ok", false)):
+		var broken_dir := _root_dir + ".broken_tmp"
+		var abs_broken := ProjectSettings.globalize_path(broken_dir)
+		if DirAccess.dir_exists_absolute(abs_broken):
+			remove_tree_recursive(broken_dir)
+		var move_broken := DirAccess.rename_absolute(abs_live, abs_broken)
+		if move_broken == OK:
+			var restore_err := DirAccess.rename_absolute(abs_backup, abs_live)
+			if restore_err == OK:
+				remove_tree_recursive(broken_dir)
+				_recovery_notice = "Restored your previous valid game content after an interrupted update left incomplete files."
+				return {"recovered": true, "action": "replaced_corrupt_live"}
+			DirAccess.rename_absolute(abs_broken, abs_live)
+			return {"recovered": false, "action": "restore_failed", "error": restore_err}
+		return {"recovered": false, "action": "move_broken_failed", "error": move_broken}
+
+	_recovery_notice = "Both active content and backup appear damaged. Please re-import from your ROM."
+	return {"recovered": false, "action": "both_corrupt"}
 
 
 func refresh_status() -> bool:
@@ -114,11 +178,17 @@ func promote_staging(staging_dir: String, deep_verify_before_commit: bool = true
 
 	var abs_live := ProjectSettings.globalize_path(_root_dir)
 	var abs_stage := ProjectSettings.globalize_path(staging_dir)
-	var backup_dir := _root_dir + ".prev_bak"
+	var backup_dir := get_backup_dir()
 	var abs_backup := ProjectSettings.globalize_path(backup_dir)
 
 	if DirAccess.dir_exists_absolute(abs_backup):
-		remove_tree_recursive(backup_dir)
+		# Safety: never discard a backup that is the only valid copy.
+		if not DirAccess.dir_exists_absolute(abs_live):
+			recover_interrupted_commit()
+		elif bool(verify_store_dir(_root_dir, false).get("ok", false)):
+			remove_tree_recursive(backup_dir)
+		else:
+			recover_interrupted_commit()
 
 	var had_live := DirAccess.dir_exists_absolute(abs_live)
 	if had_live:
@@ -136,6 +206,7 @@ func promote_staging(staging_dir: String, deep_verify_before_commit: bool = true
 	if had_live and DirAccess.dir_exists_absolute(abs_backup):
 		remove_tree_recursive(backup_dir)
 
+	_recovery_notice = ""
 	refresh_status()
 	return {"ok": is_content_ready(), "status": _status_code, "message": _status_message, "issues": _last_issues.duplicate()}
 
@@ -175,8 +246,8 @@ static func verify_store_dir(store_dir: String, deep_hash_check: bool) -> Dictio
 		}
 
 	var raw_text := FileAccess.get_file_as_string(manifest_path)
-	var parsed: Variant = JSON.parse_string(raw_text)
-	if typeof(parsed) != TYPE_DICTIONARY:
+	var json := JSON.new()
+	if json.parse(raw_text) != OK or typeof(json.data) != TYPE_DICTIONARY:
 		issues.append("Invalid JSON in manifest.json")
 		return {
 			"ok": false,
@@ -186,10 +257,20 @@ static func verify_store_dir(store_dir: String, deep_hash_check: bool) -> Dictio
 			"issues": issues,
 		}
 
-	var manifest: Dictionary = parsed
-	var schema_ver := int(manifest.get("schema_version", 0))
+	var manifest: Dictionary = json.data
+	var schema_raw: Variant = manifest.get("schema_version", null)
+	if typeof(schema_raw) != TYPE_INT and typeof(schema_raw) != TYPE_FLOAT:
+		issues.append("Missing or invalid schema_version in manifest.json")
+		return {
+			"ok": false,
+			"status": STATUS_CORRUPT,
+			"message": "manifest.json is missing a valid schema version.",
+			"manifest": manifest,
+			"issues": issues,
+		}
+	var schema_ver := int(schema_raw)
 	if schema_ver <= 0:
-		issues.append("Missing schema_version in manifest.json")
+		issues.append("Invalid schema_version %d in manifest.json" % schema_ver)
 		return {
 			"ok": false,
 			"status": STATUS_CORRUPT,
@@ -257,13 +338,50 @@ static func verify_store_dir(store_dir: String, deep_hash_check: bool) -> Dictio
 
 
 static func write_manifest(store_dir: String, manifest: Dictionary) -> Error:
+	var abs_dir := ProjectSettings.globalize_path(store_dir)
+	var mk_err := DirAccess.make_dir_recursive_absolute(abs_dir)
+	if mk_err != OK and mk_err != ERR_ALREADY_EXISTS:
+		return mk_err
 	var manifest_path := store_dir.path_join(MANIFEST_NAME)
-	var f := FileAccess.open(manifest_path, FileAccess.WRITE)
+	var tmp_path := manifest_path + ".tmp"
+	var serialized := JSON.stringify(manifest, "\t")
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f == null:
 		return FileAccess.get_open_error()
-	f.store_string(JSON.stringify(manifest, "\t"))
+	f.store_string(serialized)
 	f.close()
-	return OK
+
+	# Read-back validate temp manifest before replacing target.
+	var v_json := JSON.new()
+	if v_json.parse(FileAccess.get_file_as_string(tmp_path)) != OK or typeof(v_json.data) != TYPE_DICTIONARY:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_path))
+		return ERR_FILE_CORRUPT
+
+	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
+	var abs_dst := ProjectSettings.globalize_path(manifest_path)
+	var rename_err := DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if rename_err == OK:
+		return OK
+	# Windows-safe fallback
+	var bak_path := manifest_path + ".bak"
+	var abs_bak := ProjectSettings.globalize_path(bak_path)
+	if FileAccess.file_exists(bak_path):
+		DirAccess.remove_absolute(abs_bak)
+	var moved_old := false
+	if FileAccess.file_exists(manifest_path):
+		if DirAccess.rename_absolute(abs_dst, abs_bak) != OK:
+			DirAccess.remove_absolute(abs_tmp)
+			return rename_err
+		moved_old = true
+	var second_err := DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if second_err == OK:
+		if moved_old:
+			DirAccess.remove_absolute(abs_bak)
+		return OK
+	DirAccess.remove_absolute(abs_tmp)
+	if moved_old:
+		DirAccess.rename_absolute(abs_bak, abs_dst)
+	return second_err
 
 
 static func remove_tree_recursive(path: String) -> bool:
