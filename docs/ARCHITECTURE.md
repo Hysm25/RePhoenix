@@ -187,7 +187,7 @@ src/
   app/app.gd                               # Composition root, startup ContentStore gate, ready/import routing, settings overlay
   core/
     settings/settings_service.gd           # Versioned ConfigFile settings (user://settings.cfg)
-    content/content_store.gd               # user://imported/agyp_v0/ store, manifest, quick/deep verify, atomic promote
+    content/content_store.gd               # user:// store, manifest, interrupted-commit recovery, atomic promote
     import/
       nds_codec.gd                         # Bounds-checked CRC16-MODBUS, LZ10, 16-bit RLE, RGB555 LUT, SHA-256
       rom_validator.gd                     # Read-only NDS header/CRC/FAT/SHA-256 validator (AGYP v0 baseline)
@@ -195,11 +195,11 @@ src/
       char_extractor.gd                    # RLE tile decode -> deduplicated per-pair atlas PNGs + animations.json
       script_extractor.gd                  # file_01.bin LZ10 decompression + FR/EN section parity verification
       sdat_extractor.gd                    # SDAT block/FAT validation + audio.json metadata
-      content_import_service.gd            # Worker-Thread staging, cancel, deep verify, atomic commit, repair
+      content_import_service.gd            # Worker-Thread staging, async verify, cancel, commit, repair
   ui/
     presentation_profile.gd                # Pure RefCounted 4:3 / 16:10 / 16:9 + safe-area stage calculator
     presentation_host.gd                   # Unified Stage Control host
-    import_flow_panel.gd                   # Desktop/Android file-picker import, progress, cancel, verify/repair UI
+    import_flow_panel.gd                   # Native + built-in FileDialog picker, progress, cancel, recovery notices
   platform/platform_service.gd             # Thin OS/DisplayServer facade
 tests/
   run_tests.gd                             # Headless SceneTree test runner (exit 0/1)
@@ -207,10 +207,11 @@ tests/
   test_content_store.gd                    # Synthetic NdsCodec, RomValidator, ContentStore tests
   test_extractors.gd                       # Synthetic BG/char/script/SDAT extractor tests
   test_import_pipeline.gd                  # End-to-end synthetic import, relaunch, corrupt & repair tests
+  test_recovery.gd                         # Interrupted-commit recovery, corrupt staging, async verify, fallback UI tests
 source/                                    # Ignored local Phase 1 analysis workspace (.gdignore present)
 ```
 
-Planned for Phase 2C+ (not created yet): `src/core/{loc,mods,saves}/`, `src/runtime/`, `src/presentation/`, `content/`, `assets/`, `shaders/`, `tools/`.
+Planned for Phase 3+ (not created yet): `src/core/{loc,mods,saves}/`, `src/runtime/`, `src/presentation/`, `content/`, `assets/`, `shaders/`, `tools/`.
 
 `user://` stores imported base content, saves, settings, visual mods, language packs, staging files, logs, and hidden backups. `.gitignore` must exclude ROMs, `/source/`, extracted/generated content, saves, keys/signing files, exports/APKs, and local caches.
 

@@ -17,11 +17,13 @@
   - `project.godot` pinned to Godot **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` + `"Mobile"`), `RePhoenix`, Nearest default texture filter (`0`), `1280×720`, 10 semantic `rp_*` `InputMap` actions (keyboard + gamepad; `InputEventKey.device=16` is Godot 4.7.1's normal default).
   - Hardened `SettingsService` (atomic save + read-back check + `.bak` fallback, strict type sanitization, nested dir creation), `PresentationProfile` (strict zero-tolerance enclosure, degenerate/tiny safety), `PresentationHost` (defensive copy on `layout_updated`), `PlatformService` (window-offset safe area, feature-checked file dialog), `App` (public overlay API, modal dimmer backdrop, focus save/restore).
   - Headless test runner: `godot --headless --path . --script res://tests/run_tests.gd` (**8 passed, 0 failed**).
-- **Phase 2B (Content Store & ROM Import) COMPLETE & verified on desktop:**
-  - Replaced `ContentGateStub` with real `ContentStore` (`user://imported/agyp_v0/`), `NdsCodec`, `RomValidator`, `BgExtractor`, `CharExtractor`, `ScriptExtractor`, `SdatExtractor`, `ContentImportService` (worker `Thread`, staging, cancel, deep verify, atomic promotion/rollback, temp cleanup), and `ImportFlowPanel` wired into `App.tscn`.
-  - Headless test suite: `godot --headless --path . --script res://tests/run_tests.gd` (**19 passed, 0 failed**, 100% synthetic fixtures).
-  - Real `AGYP` v0 ROM end-to-end verification (read-only ROM, temp dir deleted): **299/299 BGs (`5.4 s`), 286/286 char pairs / 708 tables / 9,340 frames / 11,137 atlas parts (`7.4 s`), 74/74 scripts / 37 FR+EN pairs / 0 mismatches (`1.0 s`), SDAT `179/464` seqs (`0.04 s`), deep SHA-256 check of `665` files (`2.3 s`), total `57.43 MiB` in `16.59 s`**.
-- **Phase 2C / Phase 3 NOT started yet.** Gameplay remains locked behind `ContentStore`.
+- **Phase 2C (Import Recovery & Desktop Reliability) COMPLETE & verified on desktop:**
+  - `ContentStore.recover_interrupted_commit()` restores valid `.prev_bak` when `live/` is missing or corrupt, cleans stale `.prev_bak` when `live/` is valid, and fails safe when both are corrupt. `write_manifest()` is atomic (`.tmp` + read-back validate + rename). Corrupt manifest JSON parses silently via `JSON.new()`.
+  - `ContentImportService` adds async `start_verify()` and `cancel_and_wait()`; `App` calls `cancel_and_wait()` on `NOTIFICATION_WM_CLOSE_REQUEST` / `_exit_tree()` and focuses `ImportFlowPanel` primary action.
+  - `ImportFlowPanel` falls back to built-in `FileDialog` (`*.nds`) when OS native file dialogs are unavailable on desktop, surfaces recovery notices and concise integrity issue lists.
+  - Headless test suite: **`27 passed, 0 failed`**, zero engine errors, plus live mid-extraction real-ROM cancel verified (`0` staging dirs left, live install untouched).
+- **Android SAF / `content://` remains UNVERIFIED** (no Android toolchain/templates/device; Phase 2D-Android).
+- **Phase 3 NOT started yet.** Gameplay remains locked behind `ContentStore`.
 
 ## Key confirmed decisions (do not re-litigate)
 
@@ -56,5 +58,5 @@
 
 ## Immediate next steps
 
-1. User reviews Phase 2B results and authorizes **Phase 2C / 2D-Desktop** or **Phase 3** (Case 1 investigation, `ScenarioRunner`, `SseqSynth` prototype, script opcode/text normalization).
+1. User reviews Phase 2C results and authorizes **Phase 2D-Desktop** or **Phase 3** (Case 1 investigation, `ScenarioRunner`, `SseqSynth` prototype, script opcode/text normalization).
 2. Run Android SAF / `content://` verification (Phase 2D-Android) once Android toolchain and a real device are available.

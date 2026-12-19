@@ -1,8 +1,9 @@
 # Project Status
 
 > Last updated: 2026-12-19
-> Current stage: **Phase 2B (Content Store and ROM Import) COMPLETE & verified on desktop (19/19 synthetic headless tests + real `AGYP` v0 ROM end-to-end import verified).**
-> **Gate:** Phase 2C (Validation / Repair / Recovery hardening) and Phase 2D-Android (real-device SAF/`content://` verification) have **not** started; gameplay starts in Phase 3.
+> Current stage: **Phase 2C (Import Recovery & Desktop Reliability) COMPLETE & verified on desktop (27/27 synthetic headless tests + live mid-extraction real-ROM cancel verified).**
+> **Android SAF / `content://`:** remains **UNVERIFIED / BLOCKED** until tested on a real Android 10+ APK build & device (Phase 2D-Android).
+> **Gate:** Phase 3 (gameplay systems) has **not** started.
 
 ## 1. Overall Snapshot
 
@@ -11,12 +12,13 @@
 | Discovery Rounds 1–2 | DONE | Confirmed decisions D-01 through D-18 recorded in `ARCHITECTURE.md`. |
 | Phase 1 ROM/asset/script/audio proof | DONE (WITH LIMITATIONS) | Desktop/ROM analysis verified (`source/phase1/work/PHASE1_REPORT.md`). Android SAF/`content://` probe remains **BLOCKED**. |
 | Phase 2A Foundation | DONE (VERIFIED) | Pinned Godot `4.7.1`, `project.godot`, audio buses, semantic `InputMap`, hardened `SettingsService`, `PresentationProfile`/`PresentationHost`, `PlatformService`, `App.tscn`. |
-| Phase 2B Content Store & ROM Import | DONE (VERIFIED ON DESKTOP) | `NdsCodec`, `RomValidator`, `ContentStore`, `BgExtractor`, `CharExtractor`, `ScriptExtractor`, `SdatExtractor`, `ContentImportService`, `ImportFlowPanel`, wired into `App.tscn`. Verified against real `AGYP` v0 ROM (temp store deleted; ROM untouched). |
+| Phase 2B Content Store & ROM Import | DONE (VERIFIED ON DESKTOP) | `NdsCodec`, `RomValidator`, `ContentStore`, `BgExtractor`, `CharExtractor`, `ScriptExtractor`, `SdatExtractor`, `ContentImportService`, `ImportFlowPanel`. Verified against real `AGYP` v0 ROM (`57.43 MiB`, `16.59 s`, temp store deleted). |
+| Phase 2C Recovery & Desktop Reliability | DONE (VERIFIED ON DESKTOP) | `recover_interrupted_commit()` (missing live, stale backup, corrupt live w/ valid backup, both-corrupt fail-safe), atomic `manifest.json` write, silent JSON parsing, async `start_verify()`, built-in `FileDialog` fallback for desktop without portal, recovery/issue UI notices, safe shutdown thread cancel (`NOTIFICATION_WM_CLOSE_REQUEST` + `_exit_tree`). |
 | Git repository & hygiene | PRESENT | `.gitignore` covers ROM, `/source/`, saves, keys, builds, `/android/`, `.obsidian/`, `.nomedia`. |
 | Engine version alignment | RESOLVED | `project.godot` pinned to **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` feature). |
-| Phase 1/2D Android SAF/`content://` probe | BLOCKED | No `java`, `adb`, `sdkmanager`, `gradle`, Godot export templates, or APK in this environment. |
+| Phase 2D Android SAF/`content://` | UNVERIFIED / BLOCKED | No `java`, `adb`, `sdkmanager`, `gradle`, Godot export templates, or APK in this environment. |
 | Reference devices (60 FPS) | DESIGNATED ONLY | CachyOS desktop and Redmi Note 15 5G designated; actual configs not recorded. |
-| Automated headless tests | PASSING (19/19) | `tests/run_tests.gd` passes cleanly on Godot `4.7.1` headless with zero copyrighted fixtures. |
+| Automated headless tests | PASSING (27/27) | `tests/run_tests.gd` passes cleanly on Godot `4.7.1` headless with zero engine errors and zero copyrighted fixtures. |
 | Exports & 60 FPS benchmarks | NONE | Not started; no 60 FPS claim is made. |
 
 ## 2. Phase 2A Implemented Files & Decisions
@@ -41,8 +43,9 @@ godot --headless --path . --quit-after 3
 ```
 
 **Latest results (2026-12-19, Godot `4.7.1.stable.fedora.a13da4feb`):**
-- `tests/run_tests.gd`: **19 passed, 0 failed** (`test_foundation.gd`: 8, `test_content_store.gd`: 6, `test_extractors.gd`: 4, `test_import_pipeline.gd`: 1). All fixtures are 100% synthetic.
+- `tests/run_tests.gd`: **27 passed, 0 failed** (`test_foundation.gd`: 8, `test_content_store.gd`: 6, `test_extractors.gd`: 4, `test_import_pipeline.gd`: 1, `test_recovery.gd`: 8). Zero engine errors; 100% synthetic fixtures.
 - Main-scene boot check (`--quit-after 3`): exit code `0`, no script errors.
+- Live mid-extraction cancel check (real `AGYP` v0 ROM on worker `Thread`, temp dir deleted): reached `EXTRACTING` (`≥ 15%`), cancelled cleanly to `CANCELLED`, **`0` staging dirs left**, existing live store remained intact (`ok=true`).
 
 **Real `AGYP` v0 ROM end-to-end verification (read-only ROM, temp store deleted afterward):**
 - Validate ROM (SHA-256 + CRC16-MODBUS + FAT): `ok=true` (`402 ms`, `sha=dd29f09fa7ea8aa1…`)
@@ -83,7 +86,7 @@ godot --headless --path . --quit-after 3
 | Asset-decoding strategy | **DECIDED (2026-12-19):** `PackedByteArray` LZ10/RLE + `PackedInt32Array` RGB555 LUT + `save_png_to_buffer()`, deduplicated per-pair character atlases + `animations.json`. |
 | Unnamed `cmdXX` opcodes & `file_03..14.bin` | Deferred reverse-engineering (`8` unnamed in Case 1, `37` game-wide; 12 small FAT files). |
 | `AGYP` embedded-image localized UI graphics map | Needs `AGYP`-specific offset scan (cannot reuse `filemap_phoenix1_eu.txt`). |
-| Phase 2B+ authorization | Phase 2B complete on desktop. **Phase 2C / 2D-Desktop / Phase 3** require review and explicit authorization. |
+| Phase 2B+ authorization | Phase 2A–2C complete on desktop. **Phase 2D-Android** requires Android toolchain/device. **Phase 3** requires explicit user authorization. |
 
 ## 6. Roadmap & Phase Gates
 
@@ -93,7 +96,7 @@ godot --headless --path . --quit-after 3
 | 1. Source analysis & proof | ROM formats, extraction proof, report, schema, benchmarks; Android SAF probe | DONE (WITH LIMITATIONS — Android probe BLOCKED) |
 | 2A. Foundation | Godot `4.7.1` pin, skeleton, buses, `InputMap`, settings, profiles, `App.tscn`, cleanup, headless tests | DONE (VERIFIED 8/8) |
 | 2B. Content store & import | `user://` store, manifest, source validator/parser, full ROM extractors, staging/atomic commit, import UI, gate | DONE (VERIFIED 19/19 + real ROM) |
-| 2C. Validation / repair / recovery | Integrity checks, corrupt/incompatible detection, repair/re-import, interrupted-job recovery | TODO |
+| 2C. Validation / repair / recovery | Interrupted-commit recovery, corrupt staging/backup fail-safe, atomic manifest, async verify, desktop `FileDialog` fallback, safe shutdown cancel | DONE (VERIFIED 27/27 + live cancel) |
 | 2D. Desktop / Android verification | **2D-Desktop:** end-to-end desktop import/repair/export. **2D-Android:** real Android 10+ APK SAF/`content://` test | TODO |
 | 3. Case 1 investigation | Scenario runner, investigation, evidence, Court Record, localization base, save base, RTL proof | TODO |
 | 4. Case 1 courtroom | Testimony, cross-exam, press, present, contradictions, penalties, verdict | TODO |
@@ -108,6 +111,6 @@ No 60 FPS benchmarks have been run yet (Phase 5). Workloads **P1–P5** are all 
 
 ## 8. Next Concrete Actions
 
-1. Review Phase 2B implementation/verification results and authorize **Phase 2C / 2D-Desktop** (interrupted-job recovery matrix, local desktop export check) or **Phase 3** (Case 1 investigation, `ScenarioRunner`, `SseqSynth` prototype, script opcode/text normalization).
+1. Review Phase 2C results and authorize **Phase 2D-Desktop** (local desktop export check) or **Phase 3** (Case 1 investigation, `ScenarioRunner`, script opcode/text normalization, `SseqSynth` prototype).
 2. Run real-device **Android SAF / `content://` verification** (Phase 2D-Android) once JDK/SDK/Godot export templates and an Android 10+ device are available.
-3. Keep note: if an external Godot `4.8` editor touches `project.godot`, restore the pinned `"4.7"` config (incl. `[audio] buses/default_bus_layout`).
+3. Keep watching `git diff project.godot` before commits (external Godot `4.8` editor previously rewrote `"4.7"`→`"4.8"` and dropped audio bus config).
