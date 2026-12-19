@@ -176,27 +176,41 @@ Conceptual layout inside `<imported-base-content>/`: `manifest.json` (versions, 
 
 ## 7. Repository Layout (Actual + Planned)
 
-Implemented in Phase 2A:
+Implemented in Phase 2A–2B:
 
 ```text
-project.godot                        # RePhoenix, pinned 4.7 + Mobile, Nearest filter, InputMap
-default_bus_layout.tres              # Master, Music, SFX, Voice audio buses
-docs/                                # ARCHITECTURE.md, STATUS.md, MEMORY.md (only these three)
-scenes/app/App.tscn                  # Main scene shell (Services, AudioHost, PresentationHost, ContentHost)
+project.godot                              # RePhoenix, pinned 4.7 + Mobile, Nearest filter, InputMap
+default_bus_layout.tres                    # Master, Music, SFX, Voice audio buses
+docs/                                      # ARCHITECTURE.md, STATUS.md, MEMORY.md (only these three)
+scenes/app/App.tscn                        # Main scene shell (Services, AudioHost, PresentationHost, ContentHost)
 src/
-  app/app.gd                         # Thin composition root, startup gate, minimal settings overlay
-  core/settings/settings_service.gd  # Versioned ConfigFile settings (user://settings.cfg)
-  core/content/content_gate_stub.gd  # Phase 2A stub (always closed until Phase 2B)
-  ui/presentation_profile.gd         # Pure RefCounted 4:3 / 16:10 / 16:9 + safe-area stage calculator
-  ui/presentation_host.gd            # Unified Stage Control host
-  platform/platform_service.gd       # Thin OS/DisplayServer facade
+  app/app.gd                               # Composition root, startup ContentStore gate, ready/import routing, settings overlay
+  core/
+    settings/settings_service.gd           # Versioned ConfigFile settings (user://settings.cfg)
+    content/content_store.gd               # user://imported/agyp_v0/ store, manifest, quick/deep verify, atomic promote
+    import/
+      nds_codec.gd                         # Bounds-checked CRC16-MODBUS, LZ10, 16-bit RLE, RGB555 LUT, SHA-256
+      rom_validator.gd                     # Read-only NDS header/CRC/FAT/SHA-256 validator (AGYP v0 baseline)
+      bg_extractor.gd                      # Deterministic striped-BG scan + LZ10 + LUT RGBA + PNG
+      char_extractor.gd                    # RLE tile decode -> deduplicated per-pair atlas PNGs + animations.json
+      script_extractor.gd                  # file_01.bin LZ10 decompression + FR/EN section parity verification
+      sdat_extractor.gd                    # SDAT block/FAT validation + audio.json metadata
+      content_import_service.gd            # Worker-Thread staging, cancel, deep verify, atomic commit, repair
+  ui/
+    presentation_profile.gd                # Pure RefCounted 4:3 / 16:10 / 16:9 + safe-area stage calculator
+    presentation_host.gd                   # Unified Stage Control host
+    import_flow_panel.gd                   # Desktop/Android file-picker import, progress, cancel, verify/repair UI
+  platform/platform_service.gd             # Thin OS/DisplayServer facade
 tests/
-  run_tests.gd                       # Headless SceneTree test runner (exit 0/1)
-  test_foundation.gd                 # Phase 2A unit & smoke tests
-source/                              # Ignored local Phase 1 analysis workspace (.gdignore present)
+  run_tests.gd                             # Headless SceneTree test runner (exit 0/1)
+  test_foundation.gd                       # Phase 2A foundation & App smoke tests
+  test_content_store.gd                    # Synthetic NdsCodec, RomValidator, ContentStore tests
+  test_extractors.gd                       # Synthetic BG/char/script/SDAT extractor tests
+  test_import_pipeline.gd                  # End-to-end synthetic import, relaunch, corrupt & repair tests
+source/                                    # Ignored local Phase 1 analysis workspace (.gdignore present)
 ```
 
-Planned for Phase 2B+ (not created yet): `src/core/{import,content,loc,mods,saves}/`, `src/runtime/`, `src/presentation/`, `content/`, `assets/`, `shaders/`, `tools/`.
+Planned for Phase 2C+ (not created yet): `src/core/{loc,mods,saves}/`, `src/runtime/`, `src/presentation/`, `content/`, `assets/`, `shaders/`, `tools/`.
 
 `user://` stores imported base content, saves, settings, visual mods, language packs, staging files, logs, and hidden backups. `.gitignore` must exclude ROMs, `/source/`, extracted/generated content, saves, keys/signing files, exports/APKs, and local caches.
 

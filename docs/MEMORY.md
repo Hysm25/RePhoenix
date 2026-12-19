@@ -17,10 +17,11 @@
   - `project.godot` pinned to Godot **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` + `"Mobile"`), `RePhoenix`, Nearest default texture filter (`0`), `1280×720`, 10 semantic `rp_*` `InputMap` actions (keyboard + gamepad; `InputEventKey.device=16` is Godot 4.7.1's normal default).
   - Hardened `SettingsService` (atomic save + read-back check + `.bak` fallback, strict type sanitization, nested dir creation), `PresentationProfile` (strict zero-tolerance enclosure, degenerate/tiny safety), `PresentationHost` (defensive copy on `layout_updated`), `PlatformService` (window-offset safe area, feature-checked file dialog), `App` (public overlay API, modal dimmer backdrop, focus save/restore).
   - Headless test runner: `godot --headless --path . --script res://tests/run_tests.gd` (**8 passed, 0 failed**).
-- **Audio & asset-decoding architectures DECIDED (2026-12-19, benchmarked on Godot `4.7.1`):**
-  - Audio: one pure `RefCounted` `SseqSynth` (PCM + 7-duty PSG square + 15-bit LFSR noise + `Jump`/`BeginLoop`/`EndLoop`; `0` var/random/cond/tie opcodes exist). Stream BGM on worker `Thread` → `AudioStreamGenerator` (`10.3×` realtime on host, ~5 MiB raw); pre-render SFX to cached `AudioStreamWAV`; `FORMAT_QOA` fallback if Android ever needs lower CPU.
-  - Assets: `PackedByteArray` LZ10 (`~4.0 ms/BG`) + `PackedInt32Array` RGB555 LUT `encode_s32` (`4.7–6.1 ms/BG`) + native `save_png_to_buffer()` (`1.29 ms/BG`); deduplicated per-pair char atlas PNGs + `animations.json` part descriptors.
-- **Phase 2B is NOT started or authorized yet.**
+- **Phase 2B (Content Store & ROM Import) COMPLETE & verified on desktop:**
+  - Replaced `ContentGateStub` with real `ContentStore` (`user://imported/agyp_v0/`), `NdsCodec`, `RomValidator`, `BgExtractor`, `CharExtractor`, `ScriptExtractor`, `SdatExtractor`, `ContentImportService` (worker `Thread`, staging, cancel, deep verify, atomic promotion/rollback, temp cleanup), and `ImportFlowPanel` wired into `App.tscn`.
+  - Headless test suite: `godot --headless --path . --script res://tests/run_tests.gd` (**19 passed, 0 failed**, 100% synthetic fixtures).
+  - Real `AGYP` v0 ROM end-to-end verification (read-only ROM, temp dir deleted): **299/299 BGs (`5.4 s`), 286/286 char pairs / 708 tables / 9,340 frames / 11,137 atlas parts (`7.4 s`), 74/74 scripts / 37 FR+EN pairs / 0 mismatches (`1.0 s`), SDAT `179/464` seqs (`0.04 s`), deep SHA-256 check of `665` files (`2.3 s`), total `57.43 MiB` in `16.59 s`**.
+- **Phase 2C / Phase 3 NOT started yet.** Gameplay remains locked behind `ContentStore`.
 
 ## Key confirmed decisions (do not re-litigate)
 
@@ -51,10 +52,9 @@
 - **Python venv:** `source/phase1/.venv` is Python `3.14.10` (`/root/Codes/RePhoenix`); run `ndspy` scripts with `PYTHONPATH=source/phase1/.venv/lib/python3.14/site-packages python3 ...`.
 - **Android toolchain missing:** no `java`, `adb`, `sdkmanager`, `gradle`, export templates, or APK in workspace.
 - **Extraction speed:** naive Python pixel-by-pixel RGBA took ~330 ms/BG; Godot 4.7.1 GDScript with `PackedInt32Array` RGB555 LUT + `encode_s32` runs at `4.7–6.1 ms/BG` (~55× faster) with native `save_png_to_buffer()` at `1.29 ms/BG`.
-- **Android profiling pending:** host GDScript `SseqSynth` benchmark (`10.3×` realtime) is **not** Redmi Note 15 5G; keep `FORMAT_QOA` fallback ready.
+- **External `project.godot` overwrite trap:** an external Godot `4.8` editor rewrote `project.godot` once (dropping `[audio] buses/default_bus_layout` and changing `"4.7"`→`"4.8"`); restored to pinned `"4.7"`. Watch `git diff project.godot` before committing.
 
 ## Immediate next steps
 
-1. User explicitly authorizes **Phase 2B** (Content Store and Import).
-2. Implement `ContentStore`, validators/extractors, staged atomic import, import UI, and `SseqSynth` prototype (`BGM` streaming + `SE031`/`SE032` cached `AudioStreamWAV`) using the decided architectures in `ARCHITECTURE.md` §4.
-3. Run Android SAF / `content://` probe once Android toolchain and a real device are available.
+1. User reviews Phase 2B results and authorizes **Phase 2C / 2D-Desktop** or **Phase 3** (Case 1 investigation, `ScenarioRunner`, `SseqSynth` prototype, script opcode/text normalization).
+2. Run Android SAF / `content://` verification (Phase 2D-Android) once Android toolchain and a real device are available.
