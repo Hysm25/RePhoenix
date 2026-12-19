@@ -1,9 +1,9 @@
 # Project Status
 
 > Last updated: 2026-12-19
-> Current stage: **Phase 2C (Import Recovery & Desktop Reliability) COMPLETE & verified on desktop (27/27 synthetic headless tests + live mid-extraction real-ROM cancel verified).**
+> Current stage: **Phase 3 (Case 1 Runtime Foundation) IN PROGRESS — Opening slice (sections 0–1, EN/FR) wired and verified on desktop (34/34 synthetic headless tests + real Case 1 script/SDAT checks).**
 > **Android SAF / `content://`:** remains **UNVERIFIED / BLOCKED** until tested on a real Android 10+ APK build & device (Phase 2D-Android).
-> **Gate:** Phase 3 (gameplay systems) has **not** started.
+> **Scope note:** Case 1 investigation/courtroom/evidence/saves/speaker-name tables are **not** implemented yet; only the opening sections `0–1` prototype is wired.
 
 ## 1. Overall Snapshot
 
@@ -14,11 +14,12 @@
 | Phase 2A Foundation | DONE (VERIFIED) | Pinned Godot `4.7.1`, `project.godot`, audio buses, semantic `InputMap`, hardened `SettingsService`, `PresentationProfile`/`PresentationHost`, `PlatformService`, `App.tscn`. |
 | Phase 2B Content Store & ROM Import | DONE (VERIFIED ON DESKTOP) | `NdsCodec`, `RomValidator`, `ContentStore`, `BgExtractor`, `CharExtractor`, `ScriptExtractor`, `SdatExtractor`, `ContentImportService`, `ImportFlowPanel`. Verified against real `AGYP` v0 ROM (`57.43 MiB`, `16.59 s`, temp store deleted). |
 | Phase 2C Recovery & Desktop Reliability | DONE (VERIFIED ON DESKTOP) | `recover_interrupted_commit()` (missing live, stale backup, corrupt live w/ valid backup, both-corrupt fail-safe), atomic `manifest.json` write, silent JSON parsing, async `start_verify()`, built-in `FileDialog` fallback for desktop without portal, recovery/issue UI notices, safe shutdown thread cancel (`NOTIFICATION_WM_CLOSE_REQUEST` + `_exit_tree`). |
+| Phase 3 Case 1 Runtime Foundation | IN PROGRESS (FOUNDATION VERIFIED) | `ScriptParser` (FR/EN Case 1 parsed, 114/114 sections), `CaseState`, `PresentationPort`, `ScenarioRunner` (DS-tick timing, sec 0–1 dry-run verified), `SdatReader`/`SseqSynth`/`AudioDirector` (12/12 real Case 1 seqs verified non-silent, no NaN/Inf), `CharacterStageSprite`, and `CasePlayer` (EN/FR sec 0–1) wired into `App`. |
 | Git repository & hygiene | PRESENT | `.gitignore` covers ROM, `/source/`, saves, keys, builds, `/android/`, `.obsidian/`, `.nomedia`. |
 | Engine version alignment | RESOLVED | `project.godot` pinned to **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` feature). |
 | Phase 2D Android SAF/`content://` | UNVERIFIED / BLOCKED | No `java`, `adb`, `sdkmanager`, `gradle`, Godot export templates, or APK in this environment. |
 | Reference devices (60 FPS) | DESIGNATED ONLY | CachyOS desktop and Redmi Note 15 5G designated; actual configs not recorded. |
-| Automated headless tests | PASSING (27/27) | `tests/run_tests.gd` passes cleanly on Godot `4.7.1` headless with zero engine errors and zero copyrighted fixtures. |
+| Automated headless tests | PASSING (34/34) | `tests/run_tests.gd` passes cleanly on Godot `4.7.1` headless with zero engine errors and zero copyrighted fixtures. |
 | Exports & 60 FPS benchmarks | NONE | Not started; no 60 FPS claim is made. |
 
 ## 2. Phase 2A Implemented Files & Decisions
@@ -43,8 +44,15 @@ godot --headless --path . --quit-after 3
 ```
 
 **Latest results (2026-12-19, Godot `4.7.1.stable.fedora.a13da4feb`):**
-- `tests/run_tests.gd`: **27 passed, 0 failed** (`test_foundation.gd`: 8, `test_content_store.gd`: 6, `test_extractors.gd`: 4, `test_import_pipeline.gd`: 1, `test_recovery.gd`: 8). Zero engine errors; 100% synthetic fixtures.
+- `tests/run_tests.gd`: **34 passed, 0 failed** (`test_foundation.gd`: 8, `test_content_store.gd`: 6, `test_extractors.gd`: 4, `test_import_pipeline.gd`: 1, `test_recovery.gd`: 8, `test_script_parser.gd`: 2, `test_scenario_runner.gd`: 3, `test_sseq_synth.gd`: 2). Zero engine errors; 100% synthetic fixtures.
 - Main-scene boot check (`--quit-after 3`): exit code `0`, no script errors.
+- Real Case 1 `ScriptParser` check (`script_00.bin` FR & `script_01.bin` EN):
+  - `case1_fr`: `ok=true`, `114` sections, `2` jumplut entries, `8,839` commands, `2,149` separated text entries.
+  - `case1_en`: `ok=true`, `114` sections, `2` jumplut entries, `9,009` commands, `2,179` separated text entries (inline glyph tokens `384`=`-`, `385`=`"`, `386`=`'` verified and mapped).
+- Real Case 1 `ScenarioRunner` dry-run (EN sections `0–1`): completed cleanly (`FINISHED`) in `10,437` ticks, `51` dialogue pages, BGs `[33, 34, 4095, 35, 36, 37, 38, 42, 2]`, music `[23, 8, 255]`, SFX `[17, 105, 14]`; deferred opcodes recorded safely: `["bganim", "cmd30", "cmd6B", "cmd74", "personvanish"]`.
+- Real Case 1 `SdatReader` + `SseqSynth` check (`file_02.bin`, 32,728 Hz, host CPU — **not** Android):
+  - **12/12 sequences** loaded cleanly, non-silent, zero `NaN`/`Inf` (incl. `BGM008` OOB switch and PSG-only `SE031`/`91`, `SE032`/`92`).
+  - Render times per `1.0 s` audio (`0.5 s` for SFX): `BGM023` `97.2 ms` (`10.3×` RT), `BGM002/003/004/008/010/011/013/020` `327–439 ms` (`2.3–3.1×` RT), `BGM024` `637.3 ms` (`1.57×` RT — optimize dict voices or use `FORMAT_QOA` if Android needs headroom), `SE031` `9.4 ms`, `SE032` `37.6 ms`.
 - Live mid-extraction cancel check (real `AGYP` v0 ROM on worker `Thread`, temp dir deleted): reached `EXTRACTING` (`≥ 15%`), cancelled cleanly to `CANCELLED`, **`0` staging dirs left**, existing live store remained intact (`ok=true`).
 
 **Real `AGYP` v0 ROM end-to-end verification (read-only ROM, temp store deleted afterward):**
@@ -98,7 +106,7 @@ godot --headless --path . --quit-after 3
 | 2B. Content store & import | `user://` store, manifest, source validator/parser, full ROM extractors, staging/atomic commit, import UI, gate | DONE (VERIFIED 19/19 + real ROM) |
 | 2C. Validation / repair / recovery | Interrupted-commit recovery, corrupt staging/backup fail-safe, atomic manifest, async verify, desktop `FileDialog` fallback, safe shutdown cancel | DONE (VERIFIED 27/27 + live cancel) |
 | 2D. Desktop / Android verification | **2D-Desktop:** end-to-end desktop import/repair/export. **2D-Android:** real Android 10+ APK SAF/`content://` test | TODO |
-| 3. Case 1 investigation | Scenario runner, investigation, evidence, Court Record, localization base, save base, RTL proof | TODO |
+| 3. Case 1 runtime foundation | `ScriptParser`, `CaseState`, `PresentationPort`, `ScenarioRunner`, `SdatReader`/`SseqSynth`/`AudioDirector`, `CharacterStageSprite`, playable Case 1 opening (sec 0–1, EN/FR) | IN PROGRESS (34/34 tests + real Case 1 sec 0–1 & SDAT verified; full Case 1, speaker names, save base, RTL proof, Court Record still TODO) |
 | 4. Case 1 courtroom | Testimony, cross-exam, press, present, contradictions, penalties, verdict | TODO |
 | 5. Slice hardening | 6 manual + autosave + backup + migrations, inputs, layouts, visual mods/HD, `ARCHITECTURE.md` §6 perf tests | TODO |
 | 6. Full game (5 cases) | All 5 cases incl. *Rise from the Ashes*, En + verified Fr, visual mods/HD | TODO |
@@ -111,6 +119,7 @@ No 60 FPS benchmarks have been run yet (Phase 5). Workloads **P1–P5** are all 
 
 ## 8. Next Concrete Actions
 
-1. Review Phase 2C results and authorize **Phase 2D-Desktop** (local desktop export check) or **Phase 3** (Case 1 investigation, `ScenarioRunner`, script opcode/text normalization, `SseqSynth` prototype).
-2. Run real-device **Android SAF / `content://` verification** (Phase 2D-Android) once JDK/SDK/Godot export templates and an Android 10+ device are available.
-3. Keep watching `git diff project.godot` before commits (external Godot `4.8` editor previously rewrote `"4.7"`→`"4.8"` and dropped audio bus config).
+1. Extend **Phase 3** incrementally: extract localized speaker/evidence names and resolve `Speaker #N` placeholders, map deferred visual opcodes (`personvanish`, `bganim`, `swoosh`), optimize `SseqSynth` hot loop (typed parallel arrays instead of per-voice `Dictionary`), add Court Record / Evidence UI, save/load base (`CaseState.to_dict()`), and RTL/bidi proof.
+2. Run a manual desktop GUI smoke test playing Case 1 opening (EN & FR) with live `SseqSynth` audio and imported store.
+3. Run real-device **Android SAF / `content://` verification** (Phase 2D-Android) once JDK/SDK/Godot export templates and an Android 10+ device are available.
+4. Keep watching `git diff project.godot` before commits (external Godot `4.8` editor previously rewrote `"4.7"`→`"4.8"` and dropped audio bus config).

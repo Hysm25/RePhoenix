@@ -188,6 +188,10 @@ src/
   core/
     settings/settings_service.gd           # Versioned ConfigFile settings (user://settings.cfg)
     content/content_store.gd               # user:// store, manifest, interrupted-commit recovery, atomic promote
+    audio/
+      sdat_reader.gd                       # Pure GDScript SDAT/SSEQ/SBNK/SWAR/SWAV reader (PCM8/PCM16/IMA-ADPCM)
+      sseq_synth.gd                        # Pure GDScript SSEQ synth (PCM + 7-duty PSG square + 15-bit LFSR noise)
+      audio_director.gd                    # Music worker-Thread AudioStreamGenerator + cached AudioStreamWAV SFX
     import/
       nds_codec.gd                         # Bounds-checked CRC16-MODBUS, LZ10, 16-bit RLE, RGB555 LUT, SHA-256
       rom_validator.gd                     # Read-only NDS header/CRC/FAT/SHA-256 validator (AGYP v0 baseline)
@@ -196,10 +200,17 @@ src/
       script_extractor.gd                  # file_01.bin LZ10 decompression + FR/EN section parity verification
       sdat_extractor.gd                    # SDAT block/FAT validation + audio.json metadata
       content_import_service.gd            # Worker-Thread staging, async verify, cancel, commit, repair
+  runtime/
+    script_parser.gd                       # PWAA script decoder/normalizer (logic commands separated from text IDs)
+    case_state.gd                          # Explicit serializable RefCounted case state
+    presentation_port.gd                   # Headless semantic effects interface
+    scenario_runner.gd                     # Deterministic DS-tick (~59.8261 Hz) script command executor
   ui/
     presentation_profile.gd                # Pure RefCounted 4:3 / 16:10 / 16:9 + safe-area stage calculator
     presentation_host.gd                   # Unified Stage Control host
     import_flow_panel.gd                   # Native + built-in FileDialog picker, progress, cancel, recovery notices
+    character_stage_sprite.gd              # Nearest-neighbor multi-part atlas sprite renderer
+    case_player.gd                         # Wires ScenarioRunner + ContentStore + AudioDirector for Case 1 sec 0-1
   platform/platform_service.gd             # Thin OS/DisplayServer facade
 tests/
   run_tests.gd                             # Headless SceneTree test runner (exit 0/1)
@@ -208,10 +219,13 @@ tests/
   test_extractors.gd                       # Synthetic BG/char/script/SDAT extractor tests
   test_import_pipeline.gd                  # End-to-end synthetic import, relaunch, corrupt & repair tests
   test_recovery.gd                         # Interrupted-commit recovery, corrupt staging, async verify, fallback UI tests
+  test_script_parser.gd                    # Synthetic ScriptParser normalization & text-separation tests
+  test_scenario_runner.gd                  # Synthetic CaseState/ScenarioRunner/CasePlayer tests
+  test_sseq_synth.gd                       # Synthetic PSG square/noise + SWAV PCM8/IMA-ADPCM tests
 source/                                    # Ignored local Phase 1 analysis workspace (.gdignore present)
 ```
 
-Planned for Phase 3+ (not created yet): `src/core/{loc,mods,saves}/`, `src/runtime/`, `src/presentation/`, `content/`, `assets/`, `shaders/`, `tools/`.
+Planned for later milestones (not created yet): `src/core/{loc,mods,saves}/`, `src/runtime/{investigation,courtroom,evidence}`, `content/`, `assets/`, `shaders/`, `tools/`.
 
 `user://` stores imported base content, saves, settings, visual mods, language packs, staging files, logs, and hidden backups. `.gitignore` must exclude ROMs, `/source/`, extracted/generated content, saves, keys/signing files, exports/APKs, and local caches.
 

@@ -17,13 +17,13 @@
   - `project.godot` pinned to Godot **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` + `"Mobile"`), `RePhoenix`, Nearest default texture filter (`0`), `1280×720`, 10 semantic `rp_*` `InputMap` actions (keyboard + gamepad; `InputEventKey.device=16` is Godot 4.7.1's normal default).
   - Hardened `SettingsService` (atomic save + read-back check + `.bak` fallback, strict type sanitization, nested dir creation), `PresentationProfile` (strict zero-tolerance enclosure, degenerate/tiny safety), `PresentationHost` (defensive copy on `layout_updated`), `PlatformService` (window-offset safe area, feature-checked file dialog), `App` (public overlay API, modal dimmer backdrop, focus save/restore).
   - Headless test runner: `godot --headless --path . --script res://tests/run_tests.gd` (**8 passed, 0 failed**).
-- **Phase 2C (Import Recovery & Desktop Reliability) COMPLETE & verified on desktop:**
-  - `ContentStore.recover_interrupted_commit()` restores valid `.prev_bak` when `live/` is missing or corrupt, cleans stale `.prev_bak` when `live/` is valid, and fails safe when both are corrupt. `write_manifest()` is atomic (`.tmp` + read-back validate + rename). Corrupt manifest JSON parses silently via `JSON.new()`.
-  - `ContentImportService` adds async `start_verify()` and `cancel_and_wait()`; `App` calls `cancel_and_wait()` on `NOTIFICATION_WM_CLOSE_REQUEST` / `_exit_tree()` and focuses `ImportFlowPanel` primary action.
-  - `ImportFlowPanel` falls back to built-in `FileDialog` (`*.nds`) when OS native file dialogs are unavailable on desktop, surfaces recovery notices and concise integrity issue lists.
-  - Headless test suite: **`27 passed, 0 failed`**, zero engine errors, plus live mid-extraction real-ROM cancel verified (`0` staging dirs left, live install untouched).
+- **Phase 3 (Case 1 Runtime Foundation) IN PROGRESS — opening slice verified on desktop:**
+  - `src/runtime/`: `ScriptParser` (verified on `script_00.bin` FR & `script_01.bin` EN — 114/114 sections, inline tokens `384`=`-`, `385`=`"`, `386`=`'`), `CaseState`, `PresentationPort`, `ScenarioRunner` (DS-tick `59.8261 Hz` execution; sec 0–1 dry-run completed cleanly in `10,437` ticks, `51` pages).
+  - `src/core/audio/`: `SdatReader`, `SseqSynth` (PCM8/PCM16/IMA-ADPCM + 7-duty PSG square + 15-bit LFSR noise + `Call`/`Return`/`Jump`/`BeginLoop`/`EndLoop`, safe OOB inst ignore), `AudioDirector`. **12/12 real Case 1 sequences** verified non-silent with zero `NaN`/`Inf` (host CPU: `97–637 ms` per `1.0 s` audio; unoptimized dict voices — optimize to typed arrays or `FORMAT_QOA` if Android needs headroom).
+  - `src/ui/`: `CharacterStageSprite` (multi-part nearest-neighbor atlas renderer), `CasePlayer` (EN/FR opening sections `0–1`, touch/keyboard advance, fade/shake, choices, `Speaker #N` placeholder until localized names extracted). Wired into `App`.
+  - Headless test suite: **`34 passed, 0 failed`**, zero engine errors, 100% synthetic fixtures.
 - **Android SAF / `content://` remains UNVERIFIED** (no Android toolchain/templates/device; Phase 2D-Android).
-- **Phase 3 NOT started yet.** Gameplay remains locked behind `ContentStore`.
+- **Still TODO in Phase 3:** localized speaker/evidence names, deferred visual opcodes (`personvanish`, `bganim`, `swoosh`), Court Record/evidence UI, save/load base, RTL/bidi proof, and manual GUI audio playthrough.
 
 ## Key confirmed decisions (do not re-litigate)
 
@@ -58,5 +58,6 @@
 
 ## Immediate next steps
 
-1. User reviews Phase 2C results and authorizes **Phase 2D-Desktop** or **Phase 3** (Case 1 investigation, `ScenarioRunner`, `SseqSynth` prototype, script opcode/text normalization).
-2. Run Android SAF / `content://` verification (Phase 2D-Android) once Android toolchain and a real device are available.
+1. Continue **Phase 3**: speaker/evidence name tables, `personvanish`/`bganim`/`swoosh` handling, typed-array `SseqSynth` optimization, Court Record/evidence UI, save/load base, and RTL/bidi proof.
+2. Run manual desktop GUI check of Case 1 opening (EN/FR + live `SseqSynth` audio) and verify `origin/main` hygiene.
+3. Run Android SAF / `content://` verification (Phase 2D-Android) once Android toolchain and a real device are available.
