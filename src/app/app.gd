@@ -9,6 +9,8 @@ const ContentImportServiceScript := preload("res://src/core/import/content_impor
 const PlatformServiceScript := preload("res://src/platform/platform_service.gd")
 const PresentationHostScript := preload("res://src/ui/presentation_host.gd")
 const ImportFlowPanelScript := preload("res://src/ui/import_flow_panel.gd")
+const AudioDirectorScript := preload("res://src/core/audio/audio_director.gd")
+const CasePlayerScript := preload("res://src/ui/case_player.gd")
 
 @onready var services_node: Node = $Services
 @onready var audio_host: Node = $AudioHost
@@ -19,10 +21,13 @@ var settings: SettingsServiceScript
 var content_store: ContentStoreScript
 var content_importer: ContentImportServiceScript
 var platform: PlatformServiceScript
+var audio_director: AudioDirectorScript
+var case_player: CasePlayerScript
 
 var _import_panel: ImportFlowPanelScript
 var _ready_panel: CenterContainer
 var _ready_status_label: Label
+var _ready_error_label: Label
 var _profile_label: Label
 var _settings_backdrop: ColorRect
 var _settings_panel: PanelContainer
@@ -30,6 +35,7 @@ var _settings_initial_focus: Control
 var _previous_focus: Control
 var _settings_visible: bool = false
 var _manage_content_open: bool = false
+var _playing_case: bool = false
 
 
 func _ready() -> void:
@@ -38,6 +44,11 @@ func _ready() -> void:
 	content_store.cleanup_stale_staging()
 	content_importer = ContentImportServiceScript.new(content_store)
 	platform = PlatformServiceScript.new()
+	audio_director = AudioDirectorScript.new()
+	audio_host.add_child(audio_director)
+	case_player = CasePlayerScript.new()
+	case_player.closed.connect(_on_case_closed)
+	content_host.add_child(case_player)
 
 	settings.load_from_disk()
 	settings.apply_audio_buses()
@@ -52,6 +63,7 @@ func _ready() -> void:
 	presentation_host.set_pixel_smoothing(bool(settings.get_value("display/smoothing_filter", false)))
 
 	_build_shell_ui()
+	case_player.setup(content_store, audio_director, presentation_host.get_stage_slot(), presentation_host.get_dialogue_bar())
 	_route_startup()
 	_on_layout_updated(presentation_host.get_last_layout())
 
@@ -64,6 +76,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _settings_visible:
 			set_settings_open(false)
 			get_viewport().set_input_as_handled()
+		elif _playing_case:
+			_exit_case_to_menu()
+			get_viewport().set_input_as_handled()
 		elif _manage_content_open and content_store.is_content_ready():
 			_manage_content_open = false
 			_route_startup()
@@ -72,12 +87,16 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if case_player != null:
+			case_player.stop()
 		if content_importer != null:
 			content_importer.cancel_and_wait()
 		platform.request_quit(get_tree())
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if _settings_visible:
 			set_settings_open(false)
+		elif _playing_case:
+			_exit_case_to_menu()
 		elif content_importer != null and content_importer.is_running():
 			content_importer.request_cancel()
 		elif _manage_content_open and content_store.is_content_ready():
@@ -88,6 +107,10 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	if case_player != null:
+		case_player.stop()
+	if audio_director != null:
+		audio_director.stop_music()
 	if content_importer != null:
 		content_importer.cancel_and_wait()
 
@@ -136,19 +159,49 @@ func _apply_display_settings() -> void:
 		DisplayServer.window_set_mode(target_mode)
 
 
+func start_case1_opening(locale: String = "en") -> Dictionary:
+	if not is_gameplay_gate_open() or case_player == null:
+		return {"ok": false, "error": "Content store is not ready."}
+	var fast_text := bool(settings.get_value("accessibility/optional_fast_text", false))
+	var res := case_player.start_case1_opening(locale, fast_text)
+	if bool(res.get("ok", false)):
+		_playing_case = true
+		if _ready_error_label != null:
+			_ready_error_label.visible = false
+		_route_startup()
+	elif _ready_error_label != null:
+		_ready_error_label.text = str(res.get("error", "Failed to start Case 1 opening."))
+		_ready_error_label.visible = true
+	return res
+
+
+func _exit_case_to_menu() -> void:
+	if case_player != null:
+		case_player.stop()
+	_playing_case = false
+	_route_startup()
+
+
+func _on_case_closed() -> void:
+	_playing_case = false
+	_route_startup()
+
+
 func _route_startup() -> void:
 	var flow_layer := presentation_host.get_flow_layer()
 	var ready := content_store.is_content_ready()
 	var show_import := (not ready) or _manage_content_open
 	flow_layer.visible = show_import
 	if _ready_panel != null:
-		_ready_panel.visible = ready and not _manage_content_open
+		_ready_panel.visible = ready and not _manage_content_open and not _playing_case
+	if _profile_label != null:
+		_profile_label.visible = not _playing_case
 	if _ready_status_label != null and ready:
 		var manifest := content_store.get_manifest()
 		var stats: Dictionary = manifest.get("stats", {})
 		var notice := content_store.get_recovery_notice()
 		var notice_line := ("\n" + notice) if not notice.is_empty() else ""
-		_ready_status_label.text = "Imported content ready (%s v%d).\nBGs: %d | Char pairs: %d | Scripts: %d | Seqs: %d%s\nGameplay starts in Phase 3." % [
+		_ready_status_label.text = "Imported content ready (%s v%d).\nBGs: %d | Char pairs: %d | Scripts: %d | Seqs: %d%s\nPlay Case 1 opening (sections 0–1)." % [
 			str(manifest.get("rom_game_code", "UNKNOWN")),
 			int(manifest.get("rom_version", -1)),
 			int(stats.get("backgrounds", 0)),
@@ -199,6 +252,28 @@ func _build_shell_ui() -> void:
 	_ready_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ready_status_label.custom_minimum_size = Vector2(360, 0)
 	rv.add_child(_ready_status_label)
+
+	_ready_error_label = Label.new()
+	_ready_error_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ready_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ready_error_label.modulate = Color(1.0, 0.45, 0.45)
+	_ready_error_label.visible = false
+	rv.add_child(_ready_error_label)
+
+	var play_row := HBoxContainer.new()
+	play_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	play_row.add_theme_constant_override("separation", 10)
+	rv.add_child(play_row)
+
+	var play_en_btn := Button.new()
+	play_en_btn.text = "Play Case 1 (EN)"
+	play_en_btn.pressed.connect(func() -> void: start_case1_opening("en"))
+	play_row.add_child(play_en_btn)
+
+	var play_fr_btn := Button.new()
+	play_fr_btn.text = "Play Case 1 (FR)"
+	play_fr_btn.pressed.connect(func() -> void: start_case1_opening("fr"))
+	play_row.add_child(play_fr_btn)
 
 	var rbtns := HBoxContainer.new()
 	rbtns.alignment = BoxContainer.ALIGNMENT_CENTER

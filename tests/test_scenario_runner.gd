@@ -5,6 +5,9 @@ extends RefCounted
 const CaseStateScript := preload("res://src/runtime/case_state.gd")
 const PresentationPortScript := preload("res://src/runtime/presentation_port.gd")
 const ScenarioRunnerScript := preload("res://src/runtime/scenario_runner.gd")
+const ContentStoreScript := preload("res://src/core/content/content_store.gd")
+const NdsCodecScript := preload("res://src/core/import/nds_codec.gd")
+const CasePlayerScript := preload("res://src/ui/case_player.gd")
 
 
 class RecordingPort extends PresentationPortScript:
@@ -157,3 +160,92 @@ func test_choices_evidence_unknown_cmd_and_serialization(_tree: SceneTree) -> vo
 	_assert_eq(restored.get_flag(1, 4), 1, "Restored flag")
 	_assert_eq(restored.bg_id, 10, "Restored bg")
 	_assert_eq(restored.from_dict({"schema_version": 999}), false, "Rejects unknown state schema")
+
+
+func test_case_player_loads_and_steps_synthetic_store(tree: SceneTree) -> void:
+	var root := "user://test_case_player_3"
+	var live := root.path_join("live")
+	var staging := root.path_join("staging")
+	ContentStoreScript.remove_tree_recursive(root)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(live.path_join("scripts/raw")))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(live.path_join("definitions")))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(live.path_join("assets/bg")))
+
+	# Synthetic 2-section EN script (matches CasePlayer's 0..1 opening slice)
+	var sc := _build_minimal_script_bin([
+		[0x1B, 0, 0x1C, 0, 0x0E, (2 << 8) | 0, 0x0B, 1, 128 + 17, 128 + 44, 0x02], # bg 0, show, name 2, "Hi", paragraph
+		[0x0C, 2, 0x15], # wait 2, halt
+	])
+	var f_sc := FileAccess.open(live.path_join("scripts/raw/script_01.bin"), FileAccess.WRITE)
+	f_sc.store_buffer(sc)
+	f_sc.close()
+
+	var img := Image.create(256, 192, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.2, 0.4, 0.8, 1.0))
+	var bg_png := img.save_png_to_buffer()
+	var f_bg := FileAccess.open(live.path_join("assets/bg/bg_000.png"), FileAccess.WRITE)
+	f_bg.store_buffer(bg_png)
+	f_bg.close()
+
+	ContentStoreScript.write_manifest(live, {
+		"schema_version": ContentStoreScript.SCHEMA_VERSION,
+		"importer_version": ContentStoreScript.IMPORTER_VERSION,
+		"rom_game_code": "SYNT",
+		"rom_version": 0,
+		"rom_sha256": "c".repeat(64),
+		"files": {
+			"scripts/raw/script_01.bin": NdsCodecScript.sha256_bytes(sc),
+			"assets/bg/bg_000.png": NdsCodecScript.sha256_bytes(bg_png),
+		},
+	})
+
+	var store := ContentStoreScript.new(live, staging)
+	var stage_slot := Control.new()
+	var dialogue_bar := Control.new()
+	var player := CasePlayerScript.new()
+	tree.root.add_child(stage_slot)
+	tree.root.add_child(dialogue_bar)
+	tree.root.add_child(player)
+
+	player.setup(store, null, stage_slot, dialogue_bar)
+	var start_res := player.start_case1_opening("en", true) # optional_fast_text=true
+	_assert_eq(start_res["ok"], true, "CasePlayer starts synthetic opening")
+	_assert_eq(player.is_active(), true, "CasePlayer is active")
+	player.runner.step_tick()
+	_assert_eq(player.state.bg_id, 0, "CasePlayer executes bg 0")
+	_assert_eq(player._bg_rect.texture != null, true, "CasePlayer loads BG texture from ContentStore")
+	_assert_eq(player._text_label.text, "Hi", "CasePlayer renders dialogue text")
+	_assert_eq(player.runner.get_mode(), ScenarioRunnerScript.RunMode.WAIT_ADVANCE, "Waits for advance")
+	player.advance()
+	player.runner.step_tick()
+	player.runner.step_tick()
+	player.runner.step_tick()
+	_assert_eq(player.runner.get_mode(), ScenarioRunnerScript.RunMode.HALTED, "Reaches section 1 halt")
+
+	player.stop()
+	_assert_eq(player.is_active(), false, "CasePlayer stops cleanly")
+	tree.root.remove_child(player)
+	tree.root.remove_child(dialogue_bar)
+	tree.root.remove_child(stage_slot)
+	player.free()
+	dialogue_bar.free()
+	stage_slot.free()
+	ContentStoreScript.remove_tree_recursive(root)
+
+
+static func _build_minimal_script_bin(sections: Array) -> PackedByteArray:
+	var header_size := 4 + sections.size() * 4
+	var body := PackedByteArray()
+	var offsets: Array[int] = []
+	for words: Array in sections:
+		offsets.append(header_size + body.size())
+		for w: int in words:
+			body.append(w & 0xFF)
+			body.append((w >> 8) & 0xFF)
+	var out := PackedByteArray()
+	for v: int in [sections.size()]:
+		out.append(v & 0xFF); out.append((v >> 8) & 0xFF); out.append((v >> 16) & 0xFF); out.append((v >> 24) & 0xFF)
+	for o: int in offsets:
+		out.append(o & 0xFF); out.append((o >> 8) & 0xFF); out.append((o >> 16) & 0xFF); out.append((o >> 24) & 0xFF)
+	out.append_array(body)
+	return out
