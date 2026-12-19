@@ -2,7 +2,7 @@ extends RefCounted
 ## Unit and smoke tests for Phase 2A Foundation.
 
 const SettingsServiceScript := preload("res://src/core/settings/settings_service.gd")
-const ContentGateStubScript := preload("res://src/core/content/content_gate_stub.gd")
+const ContentStoreScript := preload("res://src/core/content/content_store.gd")
 const PresentationProfileScript := preload("res://src/ui/presentation_profile.gd")
 const PlatformServiceScript := preload("res://src/platform/platform_service.gd")
 const AppScene := preload("res://scenes/app/App.tscn")
@@ -191,9 +191,9 @@ func test_presentation_profiles_and_scaling(_tree: SceneTree) -> void:
 
 
 func test_content_gate_and_platform_facade(_tree: SceneTree) -> void:
-	var gate := ContentGateStubScript.new()
-	_assert_eq(gate.is_content_ready(), false, "Phase 2A stub keeps gameplay gate closed")
-	_assert_eq(gate.get_status_code(), ContentGateStubScript.STATUS_NOT_IMPORTED, "Stub status code")
+	var gate := ContentStoreScript.new("user://nonexistent_store_test_2b", "user://nonexistent_staging_test_2b")
+	_assert_eq(gate.is_content_ready(), false, "Empty ContentStore keeps gameplay gate closed")
+	_assert_eq(gate.get_status_code(), ContentStoreScript.STATUS_NOT_IMPORTED, "Initial status code")
 
 	var plat := PlatformServiceScript.new()
 	_assert(not plat.get_platform_name().is_empty(), "Platform name non-empty")
@@ -208,9 +208,11 @@ func test_app_scene_boots_and_gates_gameplay(tree: SceneTree) -> void:
 	tree.root.add_child(app)
 	# Ensure _ready runs properly
 	_assert(app.settings != null, "App initializes SettingsService")
-	_assert(app.content_gate != null, "App initializes ContentGateStub")
+	_assert(app.content_store != null, "App initializes ContentStore")
+	_assert(app.content_importer != null, "App initializes ContentImportService")
 	_assert(app.platform != null, "App initializes PlatformService")
 	_assert_eq(app.presentation_host.get_flow_layer().visible, true, "FlowLayer visible while content not imported")
+	_assert_eq(app.is_gameplay_gate_open(), false, "Gameplay gate closed when not imported")
 	_assert_eq(app.presentation_host.get_stage_slot().texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST, "StageSlot defaults to nearest-neighbor")
 	_assert_eq(app.presentation_host.is_pixel_smoothing_enabled(), false, "Smoothing flag defaults false")
 

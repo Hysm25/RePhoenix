@@ -1,12 +1,14 @@
 class_name App
 extends Node
-## Thin composition root for RePhoenix (Phase 2A foundation).
-## Owns core service instances and enforces the startup content-readiness gate.
+## Thin composition root for RePhoenix (Phase 2B: Content Store & ROM Import).
+## Owns core service instances and enforces the startup content-readiness gate (D-08).
 
 const SettingsServiceScript := preload("res://src/core/settings/settings_service.gd")
-const ContentGateStubScript := preload("res://src/core/content/content_gate_stub.gd")
+const ContentStoreScript := preload("res://src/core/content/content_store.gd")
+const ContentImportServiceScript := preload("res://src/core/import/content_import_service.gd")
 const PlatformServiceScript := preload("res://src/platform/platform_service.gd")
 const PresentationHostScript := preload("res://src/ui/presentation_host.gd")
+const ImportFlowPanelScript := preload("res://src/ui/import_flow_panel.gd")
 
 @onready var services_node: Node = $Services
 @onready var audio_host: Node = $AudioHost
@@ -14,21 +16,27 @@ const PresentationHostScript := preload("res://src/ui/presentation_host.gd")
 @onready var content_host: Node = $ContentHost
 
 var settings: SettingsServiceScript
-var content_gate: ContentGateStubScript
+var content_store: ContentStoreScript
+var content_importer: ContentImportServiceScript
 var platform: PlatformServiceScript
 
-var _gate_status_label: Label
+var _import_panel: ImportFlowPanelScript
+var _ready_panel: CenterContainer
+var _ready_status_label: Label
 var _profile_label: Label
 var _settings_backdrop: ColorRect
 var _settings_panel: PanelContainer
 var _settings_initial_focus: Control
 var _previous_focus: Control
 var _settings_visible: bool = false
+var _manage_content_open: bool = false
 
 
 func _ready() -> void:
 	settings = SettingsServiceScript.new()
-	content_gate = ContentGateStubScript.new()
+	content_store = ContentStoreScript.new()
+	content_store.cleanup_stale_staging()
+	content_importer = ContentImportServiceScript.new(content_store)
 	platform = PlatformServiceScript.new()
 
 	settings.load_from_disk()
@@ -43,7 +51,7 @@ func _ready() -> void:
 	)
 	presentation_host.set_pixel_smoothing(bool(settings.get_value("display/smoothing_filter", false)))
 
-	_build_placeholder_ui()
+	_build_shell_ui()
 	_route_startup()
 	_on_layout_updated(presentation_host.get_last_layout())
 
@@ -52,15 +60,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("rp_menu"):
 		toggle_settings_overlay()
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("rp_back") and _settings_visible:
-		toggle_settings_overlay()
-		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("rp_back"):
+		if _settings_visible:
+			set_settings_open(false)
+			get_viewport().set_input_as_handled()
+		elif _manage_content_open and content_store.is_content_ready():
+			_manage_content_open = false
+			_route_startup()
+			get_viewport().set_input_as_handled()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if _settings_visible:
-			toggle_settings_overlay()
+			set_settings_open(false)
+		elif _manage_content_open and content_store.is_content_ready():
+			_manage_content_open = false
+			_route_startup()
 		else:
 			platform.request_quit(get_tree())
 
@@ -91,6 +107,15 @@ func set_settings_open(open: bool) -> void:
 		_previous_focus = null
 
 
+func open_content_manager() -> void:
+	_manage_content_open = true
+	_route_startup()
+
+
+func is_gameplay_gate_open() -> bool:
+	return content_store != null and content_store.is_content_ready() and not _manage_content_open
+
+
 func _apply_display_settings() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
@@ -102,68 +127,91 @@ func _apply_display_settings() -> void:
 
 func _route_startup() -> void:
 	var flow_layer := presentation_host.get_flow_layer()
-	if content_gate.is_content_ready():
-		flow_layer.visible = false
-	else:
-		flow_layer.visible = true
-		if _gate_status_label != null:
-			_gate_status_label.text = content_gate.get_status_message()
+	var ready := content_store.is_content_ready()
+	var show_import := (not ready) or _manage_content_open
+	flow_layer.visible = show_import
+	if _ready_panel != null:
+		_ready_panel.visible = ready and not _manage_content_open
+	if _ready_status_label != null and ready:
+		var manifest := content_store.get_manifest()
+		var stats: Dictionary = manifest.get("stats", {})
+		_ready_status_label.text = "Imported content ready (%s v%d).\nBGs: %d | Char pairs: %d | Scripts: %d | Seqs: %d\nGameplay starts in Phase 3." % [
+			str(manifest.get("rom_game_code", "UNKNOWN")),
+			int(manifest.get("rom_version", -1)),
+			int(stats.get("backgrounds", 0)),
+			int(stats.get("character_pairs", 0)),
+			int(stats.get("scripts", 0)),
+			int(stats.get("sequences", 0)),
+		]
 
 
-func _build_placeholder_ui() -> void:
-	# Minimal Phase 2A shell UI inside FlowLayer and OverlayLayer (no game content).
+func _build_shell_ui() -> void:
+	# Mandatory import / repair UI inside FlowLayer.
 	var flow_layer := presentation_host.get_flow_layer()
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	flow_layer.add_child(center)
+	_import_panel = ImportFlowPanelScript.new(content_store, content_importer)
+	_import_panel.settings_requested.connect(toggle_settings_overlay)
+	_import_panel.quit_requested.connect(_on_quit_pressed)
+	_import_panel.content_status_changed.connect(_on_content_status_changed)
+	flow_layer.add_child(_import_panel)
 
-	var card := PanelContainer.new()
-	center.add_child(card)
+	# Minimal ready-state shell (no gameplay implemented in Phase 2B).
+	_ready_panel = CenterContainer.new()
+	_ready_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ready_panel.visible = false
+	presentation_host.get_stage_slot().add_child(_ready_panel)
 
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 20)
-	margin.add_theme_constant_override("margin_bottom", 20)
-	card.add_child(margin)
+	var ready_card := PanelContainer.new()
+	_ready_panel.add_child(ready_card)
+	var rm := MarginContainer.new()
+	rm.add_theme_constant_override("margin_left", 24)
+	rm.add_theme_constant_override("margin_right", 24)
+	rm.add_theme_constant_override("margin_top", 20)
+	rm.add_theme_constant_override("margin_bottom", 20)
+	ready_card.add_child(rm)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 12)
+	rm.add_child(rv)
 
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	margin.add_child(vbox)
+	var rtitle := Label.new()
+	rtitle.text = "RePhoenix"
+	rtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rtitle.add_theme_font_size_override("font_size", 28)
+	rv.add_child(rtitle)
 
-	var title := Label.new()
-	title.text = "RePhoenix"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
-	vbox.add_child(title)
+	_ready_status_label = Label.new()
+	_ready_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ready_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ready_status_label.custom_minimum_size = Vector2(360, 0)
+	rv.add_child(_ready_status_label)
 
-	_gate_status_label = Label.new()
-	_gate_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_gate_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_gate_status_label.custom_minimum_size = Vector2(360, 0)
-	vbox.add_child(_gate_status_label)
+	var rbtns := HBoxContainer.new()
+	rbtns.alignment = BoxContainer.ALIGNMENT_CENTER
+	rbtns.add_theme_constant_override("separation", 10)
+	rv.add_child(rbtns)
 
+	var manage_btn := Button.new()
+	manage_btn.text = "Manage Content"
+	manage_btn.pressed.connect(open_content_manager)
+	rbtns.add_child(manage_btn)
+
+	var rsettings_btn := Button.new()
+	rsettings_btn.text = "Settings"
+	rsettings_btn.pressed.connect(toggle_settings_overlay)
+	rbtns.add_child(rsettings_btn)
+
+	var rquit_btn := Button.new()
+	rquit_btn.text = "Quit"
+	rquit_btn.pressed.connect(_on_quit_pressed)
+	rbtns.add_child(rquit_btn)
+
+	# Compact profile status strip inside DialogueBar during foundation/import phases.
 	_profile_label = Label.new()
+	_profile_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_profile_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(_profile_label)
+	_profile_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	presentation_host.get_dialogue_bar().add_child(_profile_label)
 
-	var buttons := HBoxContainer.new()
-	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	buttons.add_theme_constant_override("separation", 12)
-	vbox.add_child(buttons)
-
-	var settings_btn := Button.new()
-	settings_btn.text = "Settings"
-	settings_btn.pressed.connect(toggle_settings_overlay)
-	buttons.add_child(settings_btn)
-
-	var quit_btn := Button.new()
-	quit_btn.text = "Quit"
-	quit_btn.pressed.connect(_on_quit_pressed)
-	buttons.add_child(quit_btn)
-
-	# Minimal settings overlay placeholder (demonstrates modal overlay routing,
-	# keyboard/gamepad focus management, and persistent settings).
+	# Modal settings overlay inside OverlayLayer.
 	var overlay := presentation_host.get_overlay_layer()
 	_settings_backdrop = ColorRect.new()
 	_settings_backdrop.visible = false
@@ -192,7 +240,7 @@ func _build_placeholder_ui() -> void:
 	sm.add_child(sv)
 
 	var stitle := Label.new()
-	stitle.text = "Settings (Phase 2A)"
+	stitle.text = "Settings"
 	stitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sv.add_child(stitle)
 
@@ -213,6 +261,12 @@ func _build_placeholder_ui() -> void:
 	close_btn.text = "Close"
 	close_btn.pressed.connect(toggle_settings_overlay)
 	sv.add_child(close_btn)
+
+
+func _on_content_status_changed(ready: bool) -> void:
+	if ready:
+		_manage_content_open = false
+	_route_startup()
 
 
 func _on_integer_scaling_toggled(enabled: bool) -> void:
