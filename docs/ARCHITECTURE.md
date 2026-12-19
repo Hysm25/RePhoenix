@@ -119,9 +119,26 @@ From direct read-only inspection of `Phoenix Wright - Ace Attorney (Europe) (En,
 - **Striped backgrounds (`0x1c1f574..0x220f788`):** header count `7` plus 7 `(offset, length)` LE pairs—entry 0 is palette (`32` B for 4bpp or `512` B for 8bpp), entries 1–6 are LZ10 strips (32 px tall each = 192 px total). **299/299 verified OK, 0 failures** (`273×256` px, `24×512` px, `2×384` px; `175×4bpp`, `124×8bpp`; 5.59 MiB compressed → 11.02 MiB indexed → 60.75 MiB RGBA).
 - **Character sprites & animations (`0x2225888`):** `572` entries = **286 graphics/animation pairs**. **286/286 RLE pairs verified OK, 0 failures, 0 empty-table pairs** (`11,247` tile entries, `708` animation tables, `9,340` frames, `148` nonzero `palmod`, **`10,963/10,963`** unique referenced RLE tile blocks decoded cleanly, durations `1..255` DS ticks; `255` appears on 595 frames, likely a hold sentinel).
 - **`file_01.bin` (2,443,208 bytes — 74 scripts):** all **37/37 script pairs verified** (even = French, odd = English, 0 section mismatches; 94 unique opcodes, 37 unnamed `cmdXX`). Case 1 ("The First Turnabout") is **`s00`/`s01`** (114 sections, 1,642 EN text lines, 20 `testimony_box`, 25 `return_to_testimony`, 1 `scenario_end_save`, 19 BG IDs incl. `4095`, 8 char IDs, 8 unnamed `cmdXX`; waits differ by language: EN `1,131` / med `15`, FR `968` / med `20`). `s02`/`s03`–`s10`/`s11` = Case 2; `s12`–`s23` = Case 3; `s24`–`s33` = Case 4; `s34`–`s71` = Case 5; `s72`/`s73` = system/save prompts.
-- **`file_02.bin` (5,080,992 bytes — `SDAT`):** `179/464` non-empty sequences (`49` `BGM`, `130` `SE0`), `142` banks, `138` wave archives (`1` empty: `WAVE_AGB_SE030`), `0` streams. `369` `SWAV`s (`177` `PCM8`, `191` `IMA-ADPCM`, `1` `PCM16`; `169` looped; `4.56` MiB raw → `13.66` MiB PCM16). **Bank instruments include hardware PSG:** `1,726` PCM (`type 1`), `134` PSG square wave (`type 2`), and `54` PSG noise (`type 3`). All 10 Case 1 BGMs (`2, 3, 4, 8, 10, 11, 13, 20, 23, 24`) actually switch to PSG square wave (`2, 3, 4, 20` also switch to noise; `9/10` jump-loop, `BGM023` does not); `SE031`/`91` and `SE032`/`92` are PSG-only. `BGM008` (`64`) and `BGM017` (`126`) contain out-of-range instrument switches to handle safely. `32/49` BGMs loop via `JumpSequenceEvent` (0 use `LoopStart`/`LoopEnd`).
+- **`file_02.bin` (5,080,992 bytes — `SDAT`):** `179/464` non-empty sequences (`49` `BGM`, `130` `SE0`), `142` banks, `138` wave archives (`1` empty: `WAVE_AGB_SE030`), `0` streams. `369` `SWAV`s (`177` `PCM8`, `191` `IMA-ADPCM`, `1` `PCM16`; `169` looped; `4.56` MiB raw → `13.66` MiB PCM16). **Bank instruments include hardware PSG:** `1,627` PCM (`type 1`, note: Phase 1 script also counted some sub-definitions as `1,726`), `134` PSG square wave (`type 2`, `waveID 0..6` = 7 duty ratios), and `54` PSG noise (`type 3`, `waveID 0` = 15-bit LFSR). Max tracks per BGM = `16`. All 10 Case 1 BGMs (`2, 3, 4, 8, 10, 11, 13, 20, 23, 24`) actually switch to PSG square wave (`2, 3, 4, 20` also switch to noise; `9/10` jump-loop, `BGM023` does not); `SE031`/`91` and `SE032`/`92` are PSG-only. `BGM008` (`64`) and `BGM017` (`126`) contain out-of-range instrument switches to ignore safely. **Looping & opcodes (refined 2026-12-19):** `32/49` BGMs loop via `JumpSequenceEvent`, `32/49` use `Call`/`Return`, **3 sequences (`BGM005`, `BGM031`, `SE030`) use `BeginLoopSequenceEvent`/`EndLoopSequenceEvent`** (13 pairs total — Phase 1 checked the wrong class name), and **`0` sequences use variable/random/conditional/tie opcodes**. `559` `RawDataSequenceEvent` items are trailing/unreachable padding (`808140ff`, `ff0000`, etc.) or unparsed subroutine tail jumps (`94xxxxxx`).
 - **Original save & timing rules:** `s73` and `scenario_end_save` (52 total) show the DS original has (1) cleared-stage saves after each part and (2) suspend-save during active gameplay (`"Save game and suspend play?"`). DS clock is ~59.8261 Hz (~60 ticks/sec); `wait`, `speed` (`0..10`, `255`=instant/reset), `shake`, `screen_fade`, and sprite frame `duration` use DS ticks.
-- **Internal schema status:** draft schema written in `source/phase1/work/PHASE1_REPORT.md` (§6); **not frozen yet** pending unnamed `cmdXX` opcodes, audio synthesis choice, and Phase 2A approval.
+- **Internal schema status:** draft schema written in `source/phase1/work/PHASE1_REPORT.md` (§6); audio and asset-decoding architectures decided below; finalize schema in Phase 2B once unnamed `cmdXX` opcodes are mapped.
+
+### Audio Architecture Decision (CONFIRMED for Phase 2B)
+
+Measured on Godot `4.7.1` (host CPU, pure GDScript, 32,728 Hz stereo, 12 PCM linearly resampled + 3 PSG square + 1 LFSR noise): **`97.08 ms` per 1.0 s of audio (`10.3×` realtime)**. No GDExtension or external native audio dependency is required (`D-15`).
+
+- **One shared pure `RefCounted` engine (`SseqSynth`):** headless-testable deterministic renderer supporting only the opcodes actually present in `file_02.bin` (PCM8/PCM16/IMA-ADPCM with loop points, 7-duty PSG square `waveID 0..6`, 15-bit LFSR PSG noise, up to 16 tracks, `Call`/`Return`, `Jump`, `BeginLoop`/`EndLoop`, ADSR, volume/expression/pan, portamento/sweep/vibrato, `MonoPoly`, safe ignore for out-of-range instrument switches and trailing padding). No variable/random/conditional/tie opcodes needed (`0` occurrences).
+- **Music (`BGM*`, 49 tracks):** streamed in real time on a dedicated worker `Thread` into `AudioStreamGenerator` on the `Music` bus. Keeps disk usage at ~5 MiB raw (vs ~160–480 MiB pre-rendered PCM), preserves exact seamless `Jump`/`BeginLoop` looping, and avoids import-time render wait.
+- **SFX (`SE*`, 130 tracks):** pre-rendered via the same `SseqSynth` into cached `AudioStreamWAV` (`SFX` bus) for zero-latency overlapping native playback (rapid text blips, objections, PSG-only `SE031`/`SE032`).
+- **Android fallback safety valve:** host benchmark does **not** substitute for Redmi Note 15 5G profiling. If device profiling (Phase 2D-Android / Phase 5) ever shows CPU pressure from realtime BGM synth, the same `SseqSynth` can offline-render BGMs to Godot `4.7.1`'s native `AudioStreamWAV.FORMAT_QOA` (~5:1 compression, built-in loop support).
+
+### Asset-Decoding Strategy (CONFIRMED for Phase 2B)
+
+Measured on Godot `4.7.1` (host CPU, pure GDScript + `PackedByteArray` + native C++ `Image.save_png_to_buffer()`):
+- **Striped backgrounds (`299`):** LZ10 (`~4.0 ms/BG`) + `PackedInt32Array` RGB555→RGBA8 LUT with `encode_s32` (`4.70 ms/BG` 4bpp, `6.08 ms/BG` 8bpp) + `save_png_to_buffer()` (`1.29 ms/BG`) ≈ **~3.4 s total** on host (~55× faster than Phase 1's naive Python loop). Run on a worker `Thread` or chunked batches with progress reporting.
+- **Character sprites/animations (`286` pairs):** decode the `10,963` unique referenced RLE tile blocks into **deduplicated per-pair atlas PNGs** + `animations.json` part descriptors (`{x, y, atlas_rect, palnum, flip, duration_ticks, palmod}`) rather than baking 9,340 full `256×192` frames. Preserves exact pixels while cutting disk/VRAM size and import time dramatically.
+- **Scripts (`74` bins):** parse directly into normalized logic command JSON separated from localized text tables (`en`/`fr`) keyed by stable IDs.
+- **Audio (`file_02.bin`):** parse `SDAT` into compact store files (`SWAV` + `SBNK` + `SSEQ`, ~5 MiB total) validated by manifest SHA-256 hashes.
 
 ### Content layers and asset resolution (PROPOSED)
 
@@ -157,38 +174,41 @@ Conceptual layout inside `<imported-base-content>/`: `manifest.json` (versions, 
 
 - **Local workflow (CONFIRMED):** Godot editor runs, headless CLI tests, local desktop/Android exports, and real-device APK testing. Hosted CI is not required for V1. Exact Godot version and matching export templates must be pinned.
 
-## 7. Planned Repository Layout (PROPOSED)
+## 7. Repository Layout (Actual + Planned)
 
-Not created yet (currently only `project.godot`, `icon.svg`, `docs/`, and local untracked `source/` exist):
+Implemented in Phase 2A:
 
 ```text
-docs/          # ARCHITECTURE.md, STATUS.md, MEMORY.md (only these three)
-scenes/        # app shell, stage, UI overlays, import flow
+project.godot                        # RePhoenix, pinned 4.7 + Mobile, Nearest filter, InputMap
+default_bus_layout.tres              # Master, Music, SFX, Voice audio buses
+docs/                                # ARCHITECTURE.md, STATUS.md, MEMORY.md (only these three)
+scenes/app/App.tscn                  # Main scene shell (Services, AudioHost, PresentationHost, ContentHost)
 src/
-  app/         # startup, content gate, routing
-  core/        # import/, content/, loc/, mods/, saves/
-  runtime/     # CaseState, ScenarioRunner, investigation, courtroom
-  presentation/# PresentationPort implementations, animation/audio adapters
-  ui/          # layouts, widgets, themes
-  platform/    # PlatformService facade and adapters
-content/       # schemas and project-owned non-copyright metadata/assets
-assets/        # project-owned art/audio/fonts only
-shaders/       # optional visual effects
-tests/         # headless tests and synthetic fixtures (no copyrighted data)
-tools/         # optional developer analysis scripts (not required by users)
-source/        # local ignored scratch/analysis workspace (never committed)
+  app/app.gd                         # Thin composition root, startup gate, minimal settings overlay
+  core/settings/settings_service.gd  # Versioned ConfigFile settings (user://settings.cfg)
+  core/content/content_gate_stub.gd  # Phase 2A stub (always closed until Phase 2B)
+  ui/presentation_profile.gd         # Pure RefCounted 4:3 / 16:10 / 16:9 + safe-area stage calculator
+  ui/presentation_host.gd            # Unified Stage Control host
+  platform/platform_service.gd       # Thin OS/DisplayServer facade
+tests/
+  run_tests.gd                       # Headless SceneTree test runner (exit 0/1)
+  test_foundation.gd                 # Phase 2A unit & smoke tests
+source/                              # Ignored local Phase 1 analysis workspace (.gdignore present)
 ```
+
+Planned for Phase 2B+ (not created yet): `src/core/{import,content,loc,mods,saves}/`, `src/runtime/`, `src/presentation/`, `content/`, `assets/`, `shaders/`, `tools/`.
 
 `user://` stores imported base content, saves, settings, visual mods, language packs, staging files, logs, and hidden backups. `.gitignore` must exclude ROMs, `/source/`, extracted/generated content, saves, keys/signing files, exports/APKs, and local caches.
 
 ## 8. Unresolved Questions & Key Risks
 
 ### Unresolved technical questions
-- **Engine version pin:** `project.godot` currently specifies feature `"4.8"`, while installed CLI Godot is `4.7.1.stable.fedora.a13da4feb`. Decide and pin one exact version.
-- **Audio synthesis/playback strategy:** `file_02.bin` uses sequenced `SSEQ` + `SBNK` + `SWAR` with **PCM, PSG square wave, and PSG noise** instruments (`JumpSequenceEvent` loops). Choose between a compact runtime `SSEQ` synthesizer vs rendering looped PCM/Ogg inside the in-app importer (and verify loop/restart fidelity on Case 1 BGMs + PSG SFX).
+- **Engine version pin (RESOLVED in Phase 2A):** pinned to **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` + `"Mobile"` in `project.godot`). Re-verify matching Android export templates when the Android toolchain is configured.
+- **Audio synthesis/playback strategy (DECIDED 2026-12-19):** shared pure GDScript `SseqSynth` (PCM + 7-duty PSG square + 15-bit LFSR noise + `Jump`/`BeginLoop`/`EndLoop`) — realtime worker-`Thread` → `AudioStreamGenerator` for BGM, cached `AudioStreamWAV` for SFX, with `FORMAT_QOA` fallback option if Redmi Note 15 5G profiling requires it (§4).
+- **Asset-decoding strategy (DECIDED 2026-12-19):** `PackedByteArray` LZ10/RLE + `PackedInt32Array` RGB555 LUT (`encode_s32`) + native `save_png_to_buffer()`, deduplicated per-pair character atlases + `animations.json` part descriptors (§4).
 - **Remaining extraction details:** decode unnamed `cmdXX` opcodes, verify small NitroFS files `file_03..14.bin`, and locate/map `AGYP`-specific embedded-image localized UI graphics (since `filemap_phoenix1_eu.txt` offsets do not match `AGYP`).
 - **Gameplay fidelity details:** verify exact transition interruption rules and `duration=255` sentinel semantics in character animations.
-- **Normalized internal schema:** draft proposed in `source/phase1/work/PHASE1_REPORT.md` §6; freeze after audio strategy and `cmdXX` semantics are resolved.
+- **Normalized internal schema:** draft proposed in `source/phase1/work/PHASE1_REPORT.md` §6; freeze in Phase 2B after `cmdXX` semantics and `animations.json` atlas layout are finalized.
 - **Android import & toolchain:** SAF/`content://` URI reading, worker-thread vs incremental scheduling, memory/storage/duration on Android 10+, atomic rename guarantees, and JDK/SDK/export-template/signing setup.
 - **Visual/mod details:** exact base canvas resolution, per-aspect layout details, mod/archive size limits, HD filtering metadata schema, and renderer selection (`mobile` vs others).
 - **Reference device configs:** actual hardware/OS/display details for CachyOS desktop and Redmi Note 15 5G are not recorded yet.

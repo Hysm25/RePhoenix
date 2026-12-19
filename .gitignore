@@ -86,3 +86,5 @@ Thumbs.db
 *~
 .idea/
 .vscode/
+.obsidian/
+.nomedia

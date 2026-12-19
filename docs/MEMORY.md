@@ -12,16 +12,15 @@
 
 ## Current state (2026-12-19)
 
-- **Phase 1 analysis & desktop proofs DONE** (ROM untouched). Full evidence + reproducible scripts + draft schema live in `source/phase1/work/`:
-  - `verify_graphics.py` → `graphics_verification.json`
-  - `verify_scripts_and_rules.py` → `scripts_verification.json`
-  - `verify_audio.py` → `audio_verification.json`
-  - `verify_benchmarks.py` → `benchmarks.json`
-  - `check_godot_apis.gd` (Godot 4.7.1 headless API check)
-  - `PHASE1_REPORT.md`
-- **Phase 1 Android SAF/`content://` probe is BLOCKED:** no `java`, `adb`, `sdkmanager`, `gradle`, Godot export templates, or APK on this host.
-- Git repo HEAD is `e91fbbc`; `.gitignore` restored (`HEAD` rules + `/android/`); `source/.gdignore` added. Bare `project.godot` only—no `src/`, `scenes/`, `tests/`, or GDScript game code yet.
-- **Phase 2A is NOT started or authorized yet.**
+- **Phase 1 analysis & desktop proofs DONE** (ROM untouched). Full evidence + reproducible scripts + draft schema live in `source/phase1/work/` (`PHASE1_REPORT.md` + `*_verification.json` + `benchmarks.json`). **Android SAF/`content://` probe is BLOCKED** (no `java`, `adb`, `sdkmanager`, `gradle`, export templates, or APK).
+- **Phase 2A (Foundation) CLEANED UP & verified on desktop (headless):**
+  - `project.godot` pinned to Godot **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` + `"Mobile"`), `RePhoenix`, Nearest default texture filter (`0`), `1280×720`, 10 semantic `rp_*` `InputMap` actions (keyboard + gamepad; `InputEventKey.device=16` is Godot 4.7.1's normal default).
+  - Hardened `SettingsService` (atomic save + read-back check + `.bak` fallback, strict type sanitization, nested dir creation), `PresentationProfile` (strict zero-tolerance enclosure, degenerate/tiny safety), `PresentationHost` (defensive copy on `layout_updated`), `PlatformService` (window-offset safe area, feature-checked file dialog), `App` (public overlay API, modal dimmer backdrop, focus save/restore).
+  - Headless test runner: `godot --headless --path . --script res://tests/run_tests.gd` (**8 passed, 0 failed**).
+- **Audio & asset-decoding architectures DECIDED (2026-12-19, benchmarked on Godot `4.7.1`):**
+  - Audio: one pure `RefCounted` `SseqSynth` (PCM + 7-duty PSG square + 15-bit LFSR noise + `Jump`/`BeginLoop`/`EndLoop`; `0` var/random/cond/tie opcodes exist). Stream BGM on worker `Thread` → `AudioStreamGenerator` (`10.3×` realtime on host, ~5 MiB raw); pre-render SFX to cached `AudioStreamWAV`; `FORMAT_QOA` fallback if Android ever needs lower CPU.
+  - Assets: `PackedByteArray` LZ10 (`~4.0 ms/BG`) + `PackedInt32Array` RGB555 LUT `encode_s32` (`4.7–6.1 ms/BG`) + native `save_png_to_buffer()` (`1.29 ms/BG`); deduplicated per-pair char atlas PNGs + `animations.json` part descriptors.
+- **Phase 2B is NOT started or authorized yet.**
 
 ## Key confirmed decisions (do not re-litigate)
 
@@ -40,22 +39,22 @@
 - **ROM:** `Phoenix Wright - Ace Attorney (Europe) (En,Fr).nds` — `67,108,864` B, SHA-256 `dd29f09fa7ea8aa1f5e40dc5498c9e2b0b42ed1f71f882ac64b454e56dc68182`, `AGYP` v0, logo/header CRCs `0xCF56`/`0x0744` match, NitroFS has 15 files (`file_00..14.bin`).
 - **`file_00.bin` (51.6 MB):** flat concatenated blob (first 450 entries = `case5-badger`, `0x0..0x1bd415`). **299/299 striped BGs OK** (`0x1c1f574..0x220f788`, LZ10 strips, 4bpp/8bpp, 256/384/512×192). **286/286 char/anim pairs OK** (`0x2225888`, 11,247 tiles, 708 tables, 9,340 frames, **`10,963/10,963`** unique referenced RLE tile blocks decoded cleanly, durations `1..255` DS ticks; 595 frames use `255`).
 - **`file_01.bin` (2.4 MB):** **37/37 script pairs verified** (even = French, odd = English, 0 section mismatches, 94 opcodes, 37 unnamed `cmdXX`). **Case 1 = `s00`/`s01` only** (8 unnamed `cmdXX`; `s02`/`s03` starts Case 2!). `s72`/`s73` hold system/save prompts.
-- **`file_02.bin` (5.1 MB, `SDAT`):** `179/464` non-empty seqs (`49` `BGM`, `130` `SE0`), `142` banks, `138` wave archives (`1` empty), `0` streams, `369` `SWAV`s (`177` PCM8, `191` IMA-ADPCM, `1` PCM16; `169` looped). **CRITICAL: banks contain `1,726` PCM (`type 1`), `134` PSG square wave (`type 2`), and `54` PSG noise (`type 3`).** All 10 Case 1 BGMs actually switch to PSG square wave (`2, 3, 4, 20` also switch to noise; `9/10` jump-loop, `BGM023` does not). `SE032`/92 & `SE031`/91 are PSG-only. `BGM008` (`64`) and `BGM017` (`126`) have out-of-range instrument switches. `32/49` BGMs loop via `JumpSequenceEvent` (0 `LoopStart`/`LoopEnd`).
+- **`file_02.bin` (5.1 MB, `SDAT`):** `179/464` non-empty seqs (`49` `BGM`, `130` `SE0`), `142` banks, `138` wave archives (`1` empty), `0` streams, `369` `SWAV`s (`177` PCM8, `191` IMA-ADPCM, `1` PCM16; `169` looped). **CRITICAL: banks contain `1,627` PCM (`type 1`), `134` PSG square wave (`type 2`, `waveID 0..6` = 7 duty ratios), and `54` PSG noise (`type 3`, `waveID 0`).** Max tracks/BGM = `16`. All 10 Case 1 BGMs switch to PSG square wave (`2, 3, 4, 20` also switch to noise; `9/10` jump-loop, `BGM023` does not). `SE032`/92 & `SE031`/91 are PSG-only. `BGM008` (`64`) and `BGM017` (`126`) have OOB instrument switches. `32/49` BGMs jump-loop; **`BGM005`, `BGM031`, `SE030` use `BeginLoopSequenceEvent`/`EndLoopSequenceEvent`** (13 pairs); `0` seqs use var/random/cond/tie.
 - **Original save rules:** cleared-stage save (`scenario_end_save`, 52 total) + suspend-save (`s73` sec 1 `"Save game and suspend play?"`). DS clock ~59.8261 Hz (~60 ticks/sec).
 
 ## Watch out / active traps
 
 - **`filemap_phoenix1_eu.txt` is NOT for `AGYP`:** it's from the EU multi-lang (`it`/`de`/`es`) ROM; raw offsets don't match our `file_00.bin` (which caused the `pt_extract` size/bpp mismatch warnings).
 - **Audio requires PSG + noise:** raw `SWAV` dumps alone will drop/break every Case 1 BGM and PSG SFX (`SE031`/`SE032`).
-- **Godot mismatch:** installed `/usr/sbin/godot` is `4.7.1.stable.fedora`, while `project.godot` says feature `"4.8"`.
+- **Godot headless tests:** `SceneTree` tests in `tests/run_tests.gd` must run in `_process()` (first frame), not `_init()`, so `tree.root.add_child()` fires `_ready()`.
 - **Pre-existing `.import` files:** `source/.gdignore` blocks new imports, but old `.import` sidecars still sit in `source/phase1/work/png_probe/`.
 - **Python venv:** `source/phase1/.venv` is Python `3.14.10` (`/root/Codes/RePhoenix`); run `ndspy` scripts with `PYTHONPATH=source/phase1/.venv/lib/python3.14/site-packages python3 ...`.
 - **Android toolchain missing:** no `java`, `adb`, `sdkmanager`, `gradle`, export templates, or APK in workspace.
-- **Extraction speed:** naive Python pixel-by-pixel RGBA took ~330 ms/BG; avoid naive per-pixel loops in GDScript (use `PackedByteArray`, LUTs, chunked/worker threads).
+- **Extraction speed:** naive Python pixel-by-pixel RGBA took ~330 ms/BG; Godot 4.7.1 GDScript with `PackedInt32Array` RGB555 LUT + `encode_s32` runs at `4.7–6.1 ms/BG` (~55× faster) with native `save_png_to_buffer()` at `1.29 ms/BG`.
+- **Android profiling pending:** host GDScript `SseqSynth` benchmark (`10.3×` realtime) is **not** Redmi Note 15 5G; keep `FORMAT_QOA` fallback ready.
 
 ## Immediate next steps
 
-1. Ask user to review Phase 1 evidence and explicitly authorize **Phase 2A** (Foundation — independent of Android blocker).
-2. Reconcile and pin Godot version (`4.7.1` vs `4.8`) at Phase 2A start.
-3. Decide `SSEQ`+PSG/noise runtime synth vs import-time rendering before Phase 2B.
-4. Run Android SAF / `content://` probe once Android toolchain and a real device are available.
+1. User explicitly authorizes **Phase 2B** (Content Store and Import).
+2. Implement `ContentStore`, validators/extractors, staged atomic import, import UI, and `SseqSynth` prototype (`BGM` streaming + `SE031`/`SE032` cached `AudioStreamWAV`) using the decided architectures in `ARCHITECTURE.md` §4.
+3. Run Android SAF / `content://` probe once Android toolchain and a real device are available.

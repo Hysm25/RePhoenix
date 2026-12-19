@@ -1,0 +1,39 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://src/app/app.gd" id="1_app"]
+[ext_resource type="Script" path="res://src/ui/presentation_host.gd" id="2_host"]
+
+[node name="App" type="Node"]
+script = ExtResource("1_app")
+
+[node name="Services" type="Node" parent="."]
+
+[node name="AudioHost" type="Node" parent="."]
+
+[node name="PresentationHost" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("2_host")
+
+[node name="AmbientBackdrop" type="ColorRect" parent="PresentationHost"]
+layout_mode = 0
+color = Color(0.08, 0.09, 0.12, 1)
+
+[node name="StageSlot" type="Control" parent="PresentationHost"]
+texture_filter = 1
+layout_mode = 0
+
+[node name="DialogueBar" type="Control" parent="PresentationHost"]
+layout_mode = 0
+
+[node name="OverlayLayer" type="Control" parent="PresentationHost"]
+layout_mode = 0
+
+[node name="FlowLayer" type="Control" parent="PresentationHost"]
+layout_mode = 0
+
+[node name="ContentHost" type="Node" parent="."]
