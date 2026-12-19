@@ -6,6 +6,8 @@ extends RefCounted
 
 const NdsCodecScript := preload("res://src/core/import/nds_codec.gd")
 const ContentStoreScript := preload("res://src/core/content/content_store.gd")
+const ContentImportServiceScript := preload("res://src/core/import/content_import_service.gd")
+const ImportFlowPanelScript := preload("res://src/ui/import_flow_panel.gd")
 
 var _failures: Array[String] = []
 
@@ -169,6 +171,61 @@ func test_manifest_atomic_write_and_type_validation(_tree: SceneTree) -> void:
 	_assert_eq(res["status"], ContentStoreScript.STATUS_CORRUPT, "Reject non-numeric schema_version")
 
 	ContentStoreScript.remove_tree_recursive(dir)
+
+
+func test_async_verify_detects_ok_and_corrupt(_tree: SceneTree) -> void:
+	var root := "user://test_rec_async_verify"
+	var live := root.path_join("live")
+	var staging := root.path_join("staging")
+	ContentStoreScript.remove_tree_recursive(root)
+	_stage_valid_store(live, "verify-me")
+
+	var store := ContentStoreScript.new(live, staging)
+	var importer := ContentImportServiceScript.new(store)
+
+	_assert_eq(importer.start_verify(true), true, "Async verify started")
+	var snap_ok := importer.wait_for_completion()
+	_assert_eq(snap_ok["state"], ContentImportServiceScript.State.SUCCEEDED, "Async verify succeeds on intact store")
+	_assert_eq(store.is_content_ready(), true, "Store remains ready after async verify")
+
+	_write_bytes(store.get_asset_path("data/sample.txt"), "CORRUPTED".to_utf8_buffer())
+	_assert_eq(importer.start_verify(true), true, "Async verify restarted")
+	var snap_bad := importer.wait_for_completion()
+	_assert_eq(snap_bad["state"], ContentImportServiceScript.State.FAILED, "Async verify fails on tampered store")
+	_assert_eq(store.get_status_code(), ContentStoreScript.STATUS_CORRUPT, "Store flagged corrupt")
+	_assert(store.get_last_issues().size() >= 1, "Issue list populated")
+
+	ContentStoreScript.remove_tree_recursive(root)
+
+
+func test_import_flow_panel_desktop_fallback_and_notices(tree: SceneTree) -> void:
+	var root := "user://test_rec_panel"
+	var live := root.path_join("live")
+	var staging := root.path_join("staging")
+	ContentStoreScript.remove_tree_recursive(root)
+	var bak := live + ContentStoreScript.BACKUP_SUFFIX
+	_stage_valid_store(bak, "recovered-for-ui")
+
+	var store := ContentStoreScript.new(live, staging)
+	var importer := ContentImportServiceScript.new(store)
+	var panel := ImportFlowPanelScript.new(store, importer)
+	tree.root.add_child(panel)
+
+	var mode := panel.get_file_picker_mode()
+	if OS.get_name() != "Android" and not DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		_assert_eq(mode, "builtin", "Headless/portal-less Linux falls back to built-in FileDialog")
+	_assert(not panel.get_primary_button().disabled, "Primary import button enabled when idle")
+	_assert(panel._error_label.visible and not panel._error_label.text.is_empty(), "Recovery notice displayed in panel")
+
+	# Verify built-in FileDialog configures *.nds filter cleanly without crashing.
+	panel._open_builtin_file_dialog(PackedStringArray(["*.nds ; Nintendo DS ROM"]))
+	_assert(panel._fallback_dialog != null, "Fallback FileDialog created")
+	_assert_eq(panel._fallback_dialog.access, FileDialog.ACCESS_FILESYSTEM, "FileDialog uses filesystem access")
+	_assert_eq(panel._fallback_dialog.file_mode, FileDialog.FILE_MODE_OPEN_FILE, "FileDialog opens single file")
+
+	tree.root.remove_child(panel)
+	panel.free()
+	ContentStoreScript.remove_tree_recursive(root)
 
 
 static func _stage_valid_store(store_dir: String, payload_text: String) -> void:

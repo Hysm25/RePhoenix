@@ -23,6 +23,7 @@ var _verify_btn: Button
 var _cancel_btn: Button
 var _settings_btn: Button
 var _quit_btn: Button
+var _fallback_dialog: FileDialog
 var _was_running: bool = false
 
 
@@ -53,12 +54,22 @@ func _process(_delta: float) -> void:
 	if _was_running and not running:
 		var snap := _importer.get_snapshot()
 		if int(snap["state"]) == ContentImportServiceScript.State.SUCCEEDED:
-			content_status_changed.emit(true)
+			content_status_changed.emit(_store.is_content_ready())
+		elif int(snap["state"]) == ContentImportServiceScript.State.FAILED:
+			content_status_changed.emit(_store.is_content_ready())
 	_was_running = running
 
 
 func get_primary_button() -> Button:
 	return _select_btn
+
+
+func get_file_picker_mode() -> String:
+	if OS.get_name() == "Android":
+		return "android_saf_unverified"
+	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		return "native"
+	return "builtin"
 
 
 func _build_ui() -> void:
@@ -163,23 +174,44 @@ func _refresh_view() -> void:
 	_stage_label.visible = running or state == ContentImportServiceScript.State.SUCCEEDED or state == ContentImportServiceScript.State.CANCELLED
 	_stage_label.text = str(snap.get("stage_label", ""))
 
+	var notice := _store.get_recovery_notice()
+	var issues := _store.get_last_issues()
 	var err_msg := str(snap.get("error_message", ""))
-	var has_error := (state == ContentImportServiceScript.State.FAILED or state == ContentImportServiceScript.State.CANCELLED) and not err_msg.is_empty()
-	_error_label.visible = has_error
-	_error_label.text = err_msg
+	var display_note := ""
+	var is_error := false
+	if (state == ContentImportServiceScript.State.FAILED or state == ContentImportServiceScript.State.CANCELLED) and not err_msg.is_empty():
+		display_note = err_msg
+		is_error = (state == ContentImportServiceScript.State.FAILED)
+	elif not notice.is_empty():
+		display_note = notice
+		is_error = not _store.is_content_ready()
+	elif not issues.is_empty():
+		var preview_count := mini(issues.size(), 3)
+		var lines := PackedStringArray()
+		for i in range(preview_count):
+			lines.append(issues[i])
+		if issues.size() > preview_count:
+			lines.append("...and %d more issue(s)." % (issues.size() - preview_count))
+		display_note = "\n".join(lines)
+		is_error = true
+
+	_error_label.visible = not display_note.is_empty()
+	_error_label.modulate = Color(1.0, 0.45, 0.45) if is_error else Color(0.95, 0.85, 0.45)
+	_error_label.text = display_note
 
 	_select_btn.disabled = running
 	_select_btn.text = "Re-import / Repair" if _store.is_content_ready() or _store.get_status_code() == ContentStoreScript.STATUS_CORRUPT else "Select .nds ROM"
 	_verify_btn.visible = _store.is_content_ready() or _store.get_status_code() == ContentStoreScript.STATUS_CORRUPT
 	_verify_btn.disabled = running
-	_cancel_btn.visible = running
+	_cancel_btn.visible = running and state != ContentImportServiceScript.State.VERIFYING
 
 
 func _on_select_rom_pressed() -> void:
 	if _importer == null or _importer.is_running():
 		return
 	var filters := PackedStringArray(["*.nds ; Nintendo DS ROM"])
-	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE) or OS.get_name() == "Android":
+	var mode := get_file_picker_mode()
+	if mode == "native" or mode == "android_saf_unverified":
 		DisplayServer.file_dialog_show(
 			"Select Phoenix Wright: Ace Attorney (EU En/Fr) ROM",
 			"",
@@ -190,25 +222,43 @@ func _on_select_rom_pressed() -> void:
 			_on_rom_file_selected
 		)
 	else:
-		_error_label.visible = true
-		_error_label.text = "Native file dialog is unavailable in this environment."
+		_open_builtin_file_dialog(filters)
+
+
+func _open_builtin_file_dialog(filters: PackedStringArray) -> void:
+	if _fallback_dialog == null:
+		_fallback_dialog = FileDialog.new()
+		_fallback_dialog.title = "Select Phoenix Wright: Ace Attorney (EU En/Fr) ROM"
+		_fallback_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		_fallback_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		_fallback_dialog.use_native_dialog = false
+		_fallback_dialog.size = Vector2i(760, 480)
+		_fallback_dialog.file_selected.connect(_on_builtin_rom_selected)
+		add_child(_fallback_dialog)
+	_fallback_dialog.filters = filters
+	_fallback_dialog.popup_centered()
+
+
+func _on_builtin_rom_selected(path: String) -> void:
+	_on_rom_file_selected(true, PackedStringArray([path]), 0)
 
 
 func _on_rom_file_selected(status: bool, selected_paths: PackedStringArray, _selected_filter_index: int) -> void:
 	if not status or selected_paths.is_empty():
 		return
 	var path := selected_paths[0]
-	# On Android SAF, temporary copied paths inside app cache may be cleaned up;
-	# never delete user-owned desktop ROM paths!
+	# Never delete user-owned desktop ROM paths. Android SAF/content:// temporary
+	# copy lifecycle remains unverified until Phase 2D-Android real-device tests.
 	_importer.start_import(path, false, true)
+	_was_running = _importer.is_running()
 	_refresh_view()
 
 
 func _on_verify_pressed() -> void:
-	if _store == null:
+	if _importer == null or _importer.is_running():
 		return
-	var report := _store.verify_integrity(true)
-	content_status_changed.emit(bool(report.get("ok", false)))
+	_importer.start_verify(true)
+	_was_running = _importer.is_running()
 	_refresh_view()
 
 

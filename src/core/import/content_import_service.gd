@@ -32,7 +32,6 @@ var _progress: float = 0.0
 var _error_code: String = ""
 var _error_message: String = ""
 var _cancel_requested: bool = false
-var _delete_temp_source: bool = false
 var _summary: Dictionary = {}
 
 
@@ -74,6 +73,41 @@ func wait_for_completion() -> Dictionary:
 	return get_snapshot()
 
 
+func cancel_and_wait() -> Dictionary:
+	if is_running():
+		request_cancel()
+	return wait_for_completion()
+
+
+func start_verify(run_async: bool = true) -> bool:
+	if is_running():
+		return false
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
+		_thread = null
+
+	_mutex.lock()
+	_state = State.VERIFYING
+	_stage_label = "Verifying imported content checksums..."
+	_progress = 0.25
+	_error_code = ""
+	_error_message = ""
+	_cancel_requested = false
+	_summary = {}
+	_mutex.unlock()
+
+	if run_async:
+		_thread = Thread.new()
+		var err := _thread.start(_run_verify_job)
+		if err != OK:
+			_finish_error("io_error", "Could not start verification thread (error %d)." % err)
+			return false
+		return true
+
+	_run_verify_job()
+	return true
+
+
 func start_import(
 	rom_path: String,
 	delete_temp_source_after: bool = false,
@@ -86,7 +120,6 @@ func start_import(
 		_thread.wait_to_finish()
 		_thread = null
 
-	_delete_temp_source = delete_temp_source_after
 	_mutex.lock()
 	_state = State.VALIDATING
 	_stage_label = "Validating ROM..."
@@ -171,6 +204,19 @@ func _finish_success(summary: Dictionary) -> void:
 	_error_message = ""
 	_summary = summary.duplicate(true)
 	_mutex.unlock()
+
+
+func _run_verify_job() -> void:
+	_update(State.VERIFYING, "Verifying imported content checksums...", 0.5)
+	var report := _store.verify_integrity(true)
+	if bool(report.get("ok", false)):
+		_finish_success({
+			"verified": true,
+			"status": str(report.get("status", "")),
+			"message": str(report.get("message", "")),
+		})
+	else:
+		_finish_error(str(report.get("status", "corrupt")), str(report.get("message", "Integrity verification failed.")))
 
 
 func _run_import_job(job: Dictionary) -> void:

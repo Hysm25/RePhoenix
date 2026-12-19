@@ -71,14 +71,25 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if content_importer != null:
+			content_importer.cancel_and_wait()
+		platform.request_quit(get_tree())
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if _settings_visible:
 			set_settings_open(false)
+		elif content_importer != null and content_importer.is_running():
+			content_importer.request_cancel()
 		elif _manage_content_open and content_store.is_content_ready():
 			_manage_content_open = false
 			_route_startup()
 		else:
 			platform.request_quit(get_tree())
+
+
+func _exit_tree() -> void:
+	if content_importer != null:
+		content_importer.cancel_and_wait()
 
 
 func toggle_settings_overlay() -> void:
@@ -135,14 +146,19 @@ func _route_startup() -> void:
 	if _ready_status_label != null and ready:
 		var manifest := content_store.get_manifest()
 		var stats: Dictionary = manifest.get("stats", {})
-		_ready_status_label.text = "Imported content ready (%s v%d).\nBGs: %d | Char pairs: %d | Scripts: %d | Seqs: %d\nGameplay starts in Phase 3." % [
+		var notice := content_store.get_recovery_notice()
+		var notice_line := ("\n" + notice) if not notice.is_empty() else ""
+		_ready_status_label.text = "Imported content ready (%s v%d).\nBGs: %d | Char pairs: %d | Scripts: %d | Seqs: %d%s\nGameplay starts in Phase 3." % [
 			str(manifest.get("rom_game_code", "UNKNOWN")),
 			int(manifest.get("rom_version", -1)),
 			int(stats.get("backgrounds", 0)),
 			int(stats.get("character_pairs", 0)),
 			int(stats.get("scripts", 0)),
 			int(stats.get("sequences", 0)),
+			notice_line,
 		]
+	if show_import and _import_panel != null and _import_panel.get_primary_button() != null and _import_panel.get_primary_button().is_inside_tree() and not _settings_visible:
+		_import_panel.get_primary_button().grab_focus()
 
 
 func _build_shell_ui() -> void:
