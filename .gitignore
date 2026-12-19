@@ -30,6 +30,7 @@
 # Godot local caches, editor state, and export/signing configuration
 .godot/
 .godot_user/
+/android/
 export_presets.cfg
 
 # Signing material and credentials
