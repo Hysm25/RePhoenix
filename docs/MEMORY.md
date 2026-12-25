@@ -17,13 +17,13 @@
   - `project.godot` pinned to Godot **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` + `"Mobile"`), `RePhoenix`, Nearest default texture filter (`0`), `1280×720`, 10 semantic `rp_*` `InputMap` actions (keyboard + gamepad; `InputEventKey.device=16` is Godot 4.7.1's normal default).
   - Hardened `SettingsService` (atomic save + read-back check + `.bak` fallback, strict type sanitization, nested dir creation), `PresentationProfile` (strict zero-tolerance enclosure, degenerate/tiny safety), `PresentationHost` (defensive copy on `layout_updated`), `PlatformService` (window-offset safe area, feature-checked file dialog), `App` (public overlay API, modal dimmer backdrop, focus save/restore).
   - Headless test runner: `godot --headless --path . --script res://tests/run_tests.gd` (**8 passed, 0 failed**).
-- **Phase 3 (Case 1 Runtime Foundation) IN PROGRESS — opening slice verified on desktop:**
-  - `src/runtime/`: `ScriptParser` (verified on `script_00.bin` FR & `script_01.bin` EN — 114/114 sections, inline tokens `384`=`-`, `385`=`"`, `386`=`'`), `CaseState`, `PresentationPort`, `ScenarioRunner` (DS-tick `59.8261 Hz` execution; sec 0–1 dry-run completed cleanly in `10,437` ticks, `51` pages).
-  - `src/core/audio/`: `SdatReader`, `SseqSynth` (PCM8/PCM16/IMA-ADPCM + 7-duty PSG square + 15-bit LFSR noise + `Call`/`Return`/`Jump`/`BeginLoop`/`EndLoop`, safe OOB inst ignore), `AudioDirector`. **12/12 real Case 1 sequences** verified non-silent with zero `NaN`/`Inf` (host CPU: `97–637 ms` per `1.0 s` audio; unoptimized dict voices — optimize to typed arrays or `FORMAT_QOA` if Android needs headroom).
-  - `src/ui/`: `CharacterStageSprite` (multi-part nearest-neighbor atlas renderer), `CasePlayer` (EN/FR opening sections `0–1`, touch/keyboard advance, fade/shake, choices, `Speaker #N` placeholder until localized names extracted). Wired into `App`.
-  - Headless test suite: **`34 passed, 0 failed`**, zero engine errors, 100% synthetic fixtures.
+- **Phase 3 (Case 1 Opening Slice) UPGRADED & verified on desktop (2026-12-25):**
+  - `NametagExtractor` extracts **53 EN + 53 FR** pixel-exact `48×13` speaker nametag atlases from `AGYP` `file_00.bin` (palette `0x01A807B4`, EN `0x01A87440`, FR `0x01A8CC40`, `k==4` band-wrap reuses `k==0` top border tiles). Zero hardcoded copyrighted text.
+  - `SaveService` (`src/core/saves/save_service.gd`, D-13): 6 manual slots (`1..6`) + autosave (`0`) + hidden `.bak` backup, atomic temp-write/read-back/rename, canonical `payload_json` SHA-256 verification, future-schema refusal, corruption recovery preserving `.corrupt`.
+  - `CasePlayer` + `CharacterStageSprite` + `AudioDirector`: displays localized DS nametag `AtlasTexture`, `personvanish` smooth fade (`mode=3/4`), `shift_background` pan, overlay `animation` sprites (`anim 60/61`), real `fademusic` volume ramp, damped `screen_shake`, and Quick Save/Load wired to `SaveService`.
+  - Headless test suite: **`37 passed, 0 failed`**, zero engine errors. Full real `AGYP` v0 ROM import (`668` files, `23.9 s`) + EN/FR `CasePlayer` E2E save/restore verified (`unknown=["bganim", "cmd30", "cmd6B", "cmd74"]`).
 - **Android SAF / `content://` remains UNVERIFIED** (no Android toolchain/templates/device; Phase 2D-Android).
-- **Still TODO in Phase 3:** localized speaker/evidence names, deferred visual opcodes (`personvanish`, `bganim`, `swoosh`), Court Record/evidence UI, save/load base, RTL/bidi proof, and manual GUI audio playthrough.
+- **Still TODO in Phase 3:** `bganim`/`cmd30`/`cmd6B`/`cmd74`, typed-array `SseqSynth` optimization, Court Record/evidence UI, RTL/bidi proof, and manual GUI audio playthrough.
 
 ## Key confirmed decisions (do not re-litigate)
 
@@ -54,6 +54,8 @@
 - **Python venv:** `source/phase1/.venv` is Python `3.14.10` (`/root/Codes/RePhoenix`); run `ndspy` scripts with `PYTHONPATH=source/phase1/.venv/lib/python3.14/site-packages python3 ...`.
 - **Android toolchain missing:** no `java`, `adb`, `sdkmanager`, `gradle`, export templates, or APK in workspace.
 - **Extraction speed:** naive Python pixel-by-pixel RGBA took ~330 ms/BG; Godot 4.7.1 GDScript with `PackedInt32Array` RGB555 LUT + `encode_s32` runs at `4.7–6.1 ms/BG` (~55× faster) with native `save_png_to_buffer()` at `1.29 ms/BG`.
+- **SaveService JSON int/float trap:** Godot parses JSON numbers as `float`, so re-stringifying parsed dicts breaks SHA-256; `SaveService` stores and hashes canonical `payload_json` string.
+- **Nametag `k==4` band wrap:** every 5th nametag in each `0x800` band of `message-box-nametags.4bpp` wraps its top border tiles; `NametagExtractor` reuses `k==0`'s identical border tiles.
 - **External `project.godot` overwrite trap:** an external Godot `4.8` editor rewrote `project.godot` once (dropping `[audio] buses/default_bus_layout` and changing `"4.7"`→`"4.8"`); restored to pinned `"4.7"`. Watch `git diff project.godot` before committing.
 
 ## Immediate next steps
