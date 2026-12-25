@@ -1,6 +1,6 @@
 # Project Memory
 
-> Concise handoff notes for future AI sessions. Last updated: 2026-12-19.
+> Concise handoff notes for future AI sessions. Last updated: 2026-12-25.
 > Details live in `docs/ARCHITECTURE.md` (design & decisions), `docs/STATUS.md` (verified state & roadmap), and local ignored `source/phase1/work/PHASE1_REPORT.md` (full Phase 1 technical evidence + draft schema).
 
 ## Project at a glance
@@ -20,10 +20,13 @@
 - **Phase 3 (Case 1 Opening Slice) UPGRADED & verified on desktop (2026-12-25):**
   - `NametagExtractor` extracts **53 EN + 53 FR** pixel-exact `48×13` speaker nametag atlases from `AGYP` `file_00.bin` (palette `0x01A807B4`, EN `0x01A87440`, FR `0x01A8CC40`, `k==4` band-wrap reuses `k==0` top border tiles). Zero hardcoded copyrighted text.
   - `SaveService` (`src/core/saves/save_service.gd`, D-13): 6 manual slots (`1..6`) + autosave (`0`) + hidden `.bak` backup, atomic temp-write/read-back/rename, canonical `payload_json` SHA-256 verification, future-schema refusal, corruption recovery preserving `.corrupt`.
-  - `CasePlayer` + `CharacterStageSprite` + `AudioDirector`: displays localized DS nametag `AtlasTexture`, `personvanish` smooth fade (`mode=3/4`), `shift_background` pan, overlay `animation` sprites (`anim 60/61`), real `fademusic` volume ramp, damped `screen_shake`, and Quick Save/Load wired to `SaveService`.
-  - Headless test suite: **`37 passed, 0 failed`**, zero engine errors. Full real `AGYP` v0 ROM import (`668` files, `23.9 s`) + EN/FR `CasePlayer` E2E save/restore verified (`unknown=["bganim", "cmd30", "cmd6B", "cmd74"]`).
+  - `CasePlayer` + `CharacterStageSprite` + `AudioDirector`: displays localized DS nametag `AtlasTexture`, `personvanish` smooth fade (`mode=3/4`), `shift_background` pan, overlay `animation` sprites (`anim 60/61`), real `fademusic` volume ramp, damped `screen_shake`, `cmd30`/`bganim`/`cmd6B`/`cmd74`, and Quick Save/Load wired to `SaveService`.
+  - Typed-array `SseqSynth` (`render_frames` inlined, swap-remove): `BGM002` `421.6`→`147.1 ms`/s (`6.80×` RT), `BGM023` `107.7`→`76.1 ms`/s (`13.14×` RT), `BGM024` `714.6`→`277.2 ms`/s (`3.61×` RT).
+  - Android touch fix: `App.tscn` + `PresentationHost` container layers (`OverlayLayer`, `FlowLayer`, `StageSlot`, `DialogueBar`) set to `MOUSE_FILTER_IGNORE` (previously invisible `OverlayLayer` swallowed all taps/clicks); `CasePlayer._on_tap_advance` ignores `DEVICE_ID_EMULATION` mouse events to prevent touch double-advance.
+  - Arabic RTL probe: Godot `4.7.1` `TextServer` (`ICU / HarfBuzz / Graphite`) supports shaping & bidi (`FEATURE_BIDI_LAYOUT`, `FEATURE_SHAPING`); visual Arabic QA needs a licensed Arabic font (`ThemeDB.fallback_font` lacks Arabic glyphs).
+  - Headless test suite: **`37 passed, 0 failed`**, zero engine errors. Full real `AGYP` v0 ROM Case 1 EN/FR opening E2E verified (`unknown_ops=[]`).
 - **Android SAF / `content://` remains UNVERIFIED** (no Android toolchain/templates/device; Phase 2D-Android).
-- **Still TODO in Phase 3:** `bganim`/`cmd30`/`cmd6B`/`cmd74`, typed-array `SseqSynth` optimization, Court Record/evidence UI, RTL/bidi proof, and manual GUI audio playthrough.
+- **Still TODO in Phase 3:** Court Record/evidence UI, licensed Arabic font visual QA, real-device Android touch/audio check, and manual desktop GUI audio playthrough.
 
 ## Key confirmed decisions (do not re-litigate)
 

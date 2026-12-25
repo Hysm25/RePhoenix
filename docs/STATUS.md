@@ -1,7 +1,7 @@
 # Project Status
 
-> Last updated: 2026-12-19
-> Current stage: **Phase 3 (Case 1 Opening Slice) UPGRADED & verified on desktop (37/37 synthetic tests + full 668-file real `AGYP` v0 ROM import with 53×2 EN/FR nametags + mid-dialogue save/restore verified).**
+> Last updated: 2026-12-25
+> Current stage: **Phase 3 (Case 1 Opening Slice) UPGRADED & verified on desktop (37/37 synthetic tests + zero unknown ops in Case 1 EN/FR + typed-array `SseqSynth` 2.6× speedup + Android touch controls fixed).**
 > **Android SAF / `content://`:** remains **UNVERIFIED / BLOCKED** until tested on a real Android 10+ APK build & device (Phase 2D-Android).
 > **Scope note:** Full investigation/courtroom/evidence/Court Record systems are **not** started yet; this slice covers Case 1 opening sections `0–1` (EN/FR).
 
@@ -14,7 +14,7 @@
 | Phase 2A Foundation | DONE (VERIFIED) | Pinned Godot `4.7.1`, `project.godot`, audio buses, semantic `InputMap`, hardened `SettingsService`, `PresentationProfile`/`PresentationHost`, `PlatformService`, `App.tscn`. |
 | Phase 2B Content Store & ROM Import | DONE (VERIFIED ON DESKTOP) | `NdsCodec`, `RomValidator`, `ContentStore`, `BgExtractor`, `CharExtractor`, `ScriptExtractor`, `SdatExtractor`, `ContentImportService`, `ImportFlowPanel`. Verified against real `AGYP` v0 ROM (`57.43 MiB`, `16.59 s`, temp store deleted). |
 | Phase 2C Recovery & Desktop Reliability | DONE (VERIFIED ON DESKTOP) | `recover_interrupted_commit()` (missing live, stale backup, corrupt live w/ valid backup, both-corrupt fail-safe), atomic `manifest.json` write, silent JSON parsing, async `start_verify()`, built-in `FileDialog` fallback for desktop without portal, recovery/issue UI notices, safe shutdown thread cancel (`NOTIFICATION_WM_CLOSE_REQUEST` + `_exit_tree`). |
-| Phase 3 Case 1 Runtime Foundation | IN PROGRESS (OPENING SLICE VERIFIED) | `NametagExtractor` (53 EN + 53 FR pixel-exact tags from `AGYP` `file_00.bin`), `SaveService` (D-13: 6 slots + autosave + hidden `.bak` backup + atomic `payload_json` SHA-256), `personvanish`, `shift_background`, overlay `animation` sprites, `fademusic` ramp, damped `screen_shake`, `CasePlayer` Quick Save/Load, `ScriptParser`, `ScenarioRunner`, `SdatReader`/`SseqSynth`/`AudioDirector`. |
+| Phase 3 Case 1 Runtime Foundation | IN PROGRESS (OPENING SLICE VERIFIED) | `NametagExtractor` (53 EN + 53 FR), `SaveService` (D-13), `cmd30`/`bganim`/`cmd6B`/`cmd74` (0 unknown ops in EN/FR sec 0–1), typed-array `SseqSynth` (`BGM024` `714.6` → `277.2 ms`/s, `3.61×` RT), Android touch fix (`OverlayLayer`/`FlowLayer` `MOUSE_FILTER_IGNORE` + emulated-click guard), `personvanish`, `shift_background`, `fademusic`, `CasePlayer`. |
 | Git repository & hygiene | PRESENT | `.gitignore` covers ROM, `/source/`, saves, keys, builds, `/android/`, `.obsidian/`, `.nomedia`. |
 | Engine version alignment | RESOLVED | `project.godot` pinned to **`4.7.1.stable.fedora.a13da4feb`** (`"4.7"` feature). |
 | Phase 2D Android SAF/`content://` | UNVERIFIED / BLOCKED | No `java`, `adb`, `sdkmanager`, `gradle`, Godot export templates, or APK in this environment. |
@@ -49,7 +49,18 @@ godot --headless --path . --quit-after 3
 - Full real `AGYP` v0 ROM import + `CasePlayer` EN/FR E2E verification (read-only ROM, temp store deleted afterward):
   - Import: `668` files (`299` BGs, `286` char pairs / `708` tables / `9,340` frames, `53×2` EN/FR nametags, `74` scripts / `37` pairs, `179` seqs / `142` banks / `138` wave archives), `state=5` (`SUCCEEDED`), `23,908 ms`, `0` errors.
   - `NametagExtractor` visual check: **53/53 EN & 53/53 FR** nametags pixel-exact (verified `???`, `Phoenix`, `Alarmclock`/`Horloge`, `Mia`, `Judge`/`Juge`, `Payne`/`Boulay`, `Butz`/`Defès`, `Sahwit`/`Khavu`).
-  - `CasePlayer` EN (`2,962` ticks) & FR (`2,810` ticks): `start=true`, `saw_nametag=true`, mid-dialogue `quick_save(1)` + `quick_load(1)` both `true`, deferred ops reduced to `["bganim", "cmd30", "cmd6B", "cmd74"]` (`personvanish` now implemented).
+  - `CasePlayer` EN (`2,962` ticks) & FR (`2,810` ticks): `start=true`, `saw_nametag=true`, mid-dialogue `quick_save(1)` + `quick_load(1)` both `true`, **`unknown_ops=[]`** (all 4 remaining opening ops `bganim`, `cmd30`, `cmd6B`, `cmd74` now handled).
+- Typed-array `SseqSynth` benchmark (`file_02.bin`, 32,728 Hz, host CPU — **not** Android; zero `NaN`/`Inf`, identical peaks):
+  - `BGM002`: `421.59 ms` → **`147.11 ms`** / 1.0 s (`2.37×` → **`6.80×` RT**, peak `0.283`)
+  - `BGM023`: `107.65 ms` → **`76.08 ms`** / 1.0 s (`9.29×` → **`13.14×` RT**, peak `0.392`)
+  - `BGM024`: `714.58 ms` → **`277.15 ms`** / 1.0 s (`1.40×` → **`3.61×` RT**, peak `0.424`)
+- Arabic RTL/shaping probe (Godot `4.7.1` headless):
+  - `TextServer`: `ICU / HarfBuzz / Graphite (Built-in)`, `FEATURE_BIDI_LAYOUT=true`, `FEATURE_SHAPING=true`.
+  - Pure Arabic, mixed Arabic/English/numbers (`"القضية رقم 1: Phoenix Wright (2026)"`), and lam-alef shaped cleanly (`shaped=true`); `Label` accepts `TEXT_DIRECTION_RTL` + `LAYOUT_DIRECTION_RTL`.
+  - Only Latin `Noto Sans` is installed on this host and `ThemeDB.fallback_font` lacks Arabic glyphs; visual Arabic QA requires a licensed Arabic font in the post-V1 language pack (`D-11`).
+- Android touch fix verified (headless):
+  - Fixed root cause in `App.tscn` + `PresentationHost`: `OverlayLayer` (always visible) and `FlowLayer` defaulted to `MOUSE_FILTER_STOP`, swallowing all pointer/touch events to `StageSlot` and `DialogueBar`. Set container layers to `MOUSE_FILTER_IGNORE` (modal `_settings_backdrop` still blocks input when open).
+  - Updated `CasePlayer._on_tap_advance` to ignore `InputEvent.DEVICE_ID_EMULATION` mouse events so a single Android touch never double-advances, set `MOUSE_FILTER_IGNORE` on non-interactive dialogue chrome, and sized contextual buttons ≥ `40 px` tall.
 - Real Case 1 `ScriptParser` check (`script_00.bin` FR & `script_01.bin` EN):
   - `case1_fr`: `ok=true`, `114` sections, `2` jumplut entries, `8,839` commands, `2,149` separated text entries.
   - `case1_en`: `ok=true`, `114` sections, `2` jumplut entries, `9,009` commands, `2,179` separated text entries (inline glyph tokens `384`=`-`, `385`=`"`, `386`=`'` verified and mapped).
@@ -110,7 +121,7 @@ godot --headless --path . --quit-after 3
 | 2B. Content store & import | `user://` store, manifest, source validator/parser, full ROM extractors, staging/atomic commit, import UI, gate | DONE (VERIFIED 19/19 + real ROM) |
 | 2C. Validation / repair / recovery | Interrupted-commit recovery, corrupt staging/backup fail-safe, atomic manifest, async verify, desktop `FileDialog` fallback, safe shutdown cancel | DONE (VERIFIED 27/27 + live cancel) |
 | 2D. Desktop / Android verification | **2D-Desktop:** end-to-end desktop import/repair/export. **2D-Android:** real Android 10+ APK SAF/`content://` test | TODO |
-| 3. Case 1 runtime foundation | `ScriptParser`, `CaseState`, `PresentationPort`, `ScenarioRunner`, `SdatReader`/`SseqSynth`/`AudioDirector`, `NametagExtractor` (53 EN + 53 FR), `SaveService` (D-13), `CharacterStageSprite` (`personvanish`), playable Case 1 opening (sec 0–1, EN/FR) | IN PROGRESS (37/37 tests + full 668-file ROM & EN/FR E2E verified; `bganim`/`cmd30`/`cmd6B`/`cmd74`, Court Record, RTL proof, manual GUI audio check still TODO) |
+| 3. Case 1 runtime foundation | `ScriptParser`, `CaseState`, `PresentationPort`, `ScenarioRunner`, `SdatReader`/`SseqSynth`/`AudioDirector` (typed-array fast path), `NametagExtractor` (53 EN + 53 FR), `SaveService` (D-13), `cmd30`/`bganim`/`cmd6B`/`cmd74`, Android touch fix, playable Case 1 opening (sec 0–1, EN/FR) | IN PROGRESS (37/37 tests + 0 unknown ops + `BGM024` 2.6× faster; Court Record, licensed Arabic font QA, manual GUI audio check still TODO) |
 | 4. Case 1 courtroom | Testimony, cross-exam, press, present, contradictions, penalties, verdict | TODO |
 | 5. Slice hardening | 6 manual + autosave + backup + migrations, inputs, layouts, visual mods/HD, `ARCHITECTURE.md` §6 perf tests | TODO |
 | 6. Full game (5 cases) | All 5 cases incl. *Rise from the Ashes*, En + verified Fr, visual mods/HD | TODO |
