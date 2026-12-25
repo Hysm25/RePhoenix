@@ -49,6 +49,18 @@ class StagePort extends PresentationPortScript:
 	func play_animation(anim_id: int, state: int) -> void:
 		owner._play_overlay_animation(anim_id, state)
 
+	func set_typing_sfx_mode(mode: int) -> void:
+		owner._set_typing_sfx_mode(mode)
+
+	func set_bg_anim(kind: int, value: int) -> void:
+		owner._set_bg_anim(kind, value)
+
+	func set_bg_blend(mode: int, layer: int, alpha: int) -> void:
+		owner._set_bg_blend(mode, layer, alpha)
+
+	func set_ui_transition(_mode: int, _param: int) -> void:
+		pass
+
 	func set_speaker(speaker_id: int, _side: int) -> void:
 		owner._set_speaker(speaker_id)
 
@@ -322,6 +334,7 @@ func _build_views() -> void:
 
 	var top_row := HBoxContainer.new()
 	top_row.add_theme_constant_override("separation", 8)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(top_row)
 
 	_speaker_tag = TextureRect.new()
@@ -330,6 +343,7 @@ func _build_views() -> void:
 	_speaker_tag.custom_minimum_size = Vector2(96, 26)
 	_speaker_tag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_speaker_tag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_speaker_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.add_child(_speaker_tag)
 
 	_speaker_label = Label.new()
@@ -337,22 +351,26 @@ func _build_views() -> void:
 	_speaker_label.add_theme_font_size_override("font_size", 15)
 	_speaker_label.modulate = Color(0.85, 0.9, 1.0)
 	_speaker_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_speaker_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.add_child(_speaker_label)
 
 	_save_btn = Button.new()
 	_save_btn.text = "Save"
+	_save_btn.custom_minimum_size = Vector2(68, 40)
 	_save_btn.focus_mode = Control.FOCUS_NONE
 	_save_btn.pressed.connect(func() -> void: quick_save(1))
 	top_row.add_child(_save_btn)
 
 	_load_btn = Button.new()
 	_load_btn.text = "Load"
+	_load_btn.custom_minimum_size = Vector2(68, 40)
 	_load_btn.focus_mode = Control.FOCUS_NONE
 	_load_btn.pressed.connect(func() -> void: quick_load(1))
 	top_row.add_child(_load_btn)
 
 	_close_btn = Button.new()
 	_close_btn.text = "Exit"
+	_close_btn.custom_minimum_size = Vector2(68, 40)
 	_close_btn.focus_mode = Control.FOCUS_NONE
 	_close_btn.pressed.connect(func() -> void:
 		stop()
@@ -368,11 +386,13 @@ func _build_views() -> void:
 	vbox.add_child(_text_label)
 
 	var bottom_row := HBoxContainer.new()
+	bottom_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(bottom_row)
 
 	_choices_box = HBoxContainer.new()
 	_choices_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_choices_box.add_theme_constant_override("separation", 8)
+	_choices_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_row.add_child(_choices_box)
 
 	_prompt_label = Label.new()
@@ -380,14 +400,18 @@ func _build_views() -> void:
 	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_prompt_label.add_theme_font_size_override("font_size", 15)
 	_prompt_label.modulate = Color(0.95, 0.85, 0.45)
+	_prompt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_row.add_child(_prompt_label)
 
 
 func _on_tap_advance(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+	if event is InputEventScreenTouch and event.pressed and event.index == 0:
 		advance()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventScreenTouch and event.pressed:
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		# Ignore mouse events emulated from touch so a single tap never double-advances.
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		advance()
 		get_viewport().set_input_as_handled()
 
@@ -489,6 +513,31 @@ func _play_overlay_animation(anim_id: int, state_flag: int) -> void:
 		_overlay_sprite.clear_sprite()
 	elif _anim_by_id.has(anim_id):
 		_apply_anim_id(_overlay_sprite, anim_id, false)
+
+
+func _set_typing_sfx_mode(_mode: int) -> void:
+	# Tracked on CaseState for future distinct typewriter/male/female blips.
+	pass
+
+
+func _set_bg_anim(kind: int, value: int) -> void:
+	if kind == 0:
+		# Control flags: 0x1000 clears active bganim overlay, 0x2000 enables/shows it.
+		if value == 0x1000:
+			_overlay_sprite.clear_sprite()
+	elif _anim_by_id.has(value):
+		_apply_anim_id(_overlay_sprite, value, false)
+
+
+func _set_bg_blend(mode: int, _layer: int, alpha: int) -> void:
+	# Apply blend tint/alpha hint cleanly when cmd6B precedes bganim.
+	var norm_alpha := clampf(float(alpha) / 31.0, 0.0, 1.0)
+	if mode == 0 and alpha == 0:
+		_fade_target = 0.0
+	elif mode == 1 or mode == 4:
+		_fade_alpha = norm_alpha * 0.35
+		_fade_target = 0.0
+		_fade_rect.color = Color(1, 1, 1, _fade_alpha) if mode == 4 else Color(0, 0, 0, _fade_alpha)
 
 
 func _update_talking_sprite() -> void:
@@ -621,6 +670,7 @@ func _show_choices(targets: Array) -> void:
 	for i in range(targets.size()):
 		var btn := Button.new()
 		btn.text = "Option %d" % (i + 1)
+		btn.custom_minimum_size = Vector2(110, 42)
 		btn.pressed.connect(func() -> void:
 			_clear_choices()
 			runner.choose_option(i)

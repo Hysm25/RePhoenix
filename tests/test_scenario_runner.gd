@@ -132,7 +132,11 @@ func test_choices_evidence_unknown_cmd_and_serialization(_tree: SceneTree) -> vo
 			0: [
 				{"op": "newevidence", "id": 7, "is_profile": 0, "animate": 1},
 				{"op": "flagctl", "type": 1, "id": 4, "value": 1},
-				{"op": "cmd6B", "args": [1, 0, 31]},
+				{"op": "cmd30", "mode": 2},
+				{"op": "cmd6B", "mode": 1, "layer": 0, "alpha": 31},
+				{"op": "bganim", "kind": 98, "value": 626},
+				{"op": "cmd74", "mode": 2, "param": 0},
+				{"op": "cmd7F", "args": [1]},
 				{"op": "finger_choice_2_args_jmp", "targets": [1, 2]},
 			],
 			1: [{"op": "halt"}],
@@ -144,7 +148,12 @@ func test_choices_evidence_unknown_cmd_and_serialization(_tree: SceneTree) -> vo
 	runner.step_tick()
 	_assert_eq(state.evidence_ids, [7], "Evidence acquired")
 	_assert_eq(state.get_flag(1, 4), 1, "Flag set")
-	_assert_eq(runner.get_unknown_ops_seen(), ["cmd6B"], "Unknown op recorded safely")
+	_assert_eq(state.typing_sfx_mode, 2, "cmd30 updates typing_sfx_mode")
+	_assert_eq(state.bg_blend_mode, 1, "cmd6B updates bg_blend_mode")
+	_assert_eq(state.bg_blend_alpha, 31, "cmd6B updates bg_blend_alpha")
+	_assert_eq(state.bg_anim_kind, 98, "bganim updates bg_anim_kind")
+	_assert_eq(state.bg_anim_value, 626, "bganim updates bg_anim_value")
+	_assert_eq(runner.get_unknown_ops_seen(), ["cmd7F"], "Unknown op recorded safely")
 	_assert_eq(runner.get_mode(), ScenarioRunnerScript.RunMode.WAIT_CHOICE, "Enters WAIT_CHOICE")
 
 	_assert_eq(runner.choose_option(1), true, "Selects choice index 1")
@@ -216,11 +225,24 @@ func test_case_player_loads_and_steps_synthetic_store(tree: SceneTree) -> void:
 	_assert_eq(player._bg_rect.texture != null, true, "CasePlayer loads BG texture from ContentStore")
 	_assert_eq(player._text_label.text, "Hi", "CasePlayer renders dialogue text")
 	_assert_eq(player.runner.get_mode(), ScenarioRunnerScript.RunMode.WAIT_ADVANCE, "Waits for advance")
-	player.advance()
+
+	# Emulated mouse click from touch must be ignored (no double-advance).
+	var emulated_click := InputEventMouseButton.new()
+	emulated_click.button_index = MOUSE_BUTTON_LEFT
+	emulated_click.pressed = true
+	emulated_click.device = InputEvent.DEVICE_ID_EMULATION
+	player._on_tap_advance(emulated_click)
+	_assert_eq(player.runner.get_mode(), ScenarioRunnerScript.RunMode.WAIT_ADVANCE, "Emulated mouse click ignored")
+
+	# Primary touch press advances cleanly.
+	var touch := InputEventScreenTouch.new()
+	touch.index = 0
+	touch.pressed = true
+	player._on_tap_advance(touch)
 	player.runner.step_tick()
 	player.runner.step_tick()
 	player.runner.step_tick()
-	_assert_eq(player.runner.get_mode(), ScenarioRunnerScript.RunMode.HALTED, "Reaches section 1 halt")
+	_assert_eq(player.runner.get_mode(), ScenarioRunnerScript.RunMode.HALTED, "Touch advances to section 1 halt")
 
 	player.stop()
 	_assert_eq(player.is_active(), false, "CasePlayer stops cleanly")

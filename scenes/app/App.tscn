@@ -21,19 +21,24 @@ script = ExtResource("2_host")
 
 [node name="AmbientBackdrop" type="ColorRect" parent="PresentationHost"]
 layout_mode = 0
+mouse_filter = 2
 color = Color(0.08, 0.09, 0.12, 1)
 
 [node name="StageSlot" type="Control" parent="PresentationHost"]
 texture_filter = 1
 layout_mode = 0
+mouse_filter = 2
 
 [node name="DialogueBar" type="Control" parent="PresentationHost"]
 layout_mode = 0
+mouse_filter = 2
 
 [node name="OverlayLayer" type="Control" parent="PresentationHost"]
 layout_mode = 0
+mouse_filter = 2
 
 [node name="FlowLayer" type="Control" parent="PresentationHost"]
 layout_mode = 0
+mouse_filter = 2
 
 [node name="ContentHost" type="Node" parent="."]

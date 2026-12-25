@@ -22,6 +22,17 @@ var _last_layout: Dictionary = {}
 
 
 func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _ambient_bg != null:
+		_ambient_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _stage_slot != null:
+		_stage_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _dialogue_bar != null:
+		_dialogue_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _overlay_layer != null:
+		_overlay_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _flow_layer != null:
+		_flow_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	resized.connect(_refresh_layout)
 	_refresh_layout()
 
