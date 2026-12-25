@@ -22,6 +22,12 @@
   - `SaveService` (`src/core/saves/save_service.gd`, D-13): 6 manual slots (`1..6`) + autosave (`0`) + hidden `.bak` backup, atomic temp-write/read-back/rename, canonical `payload_json` SHA-256 verification, future-schema refusal, corruption recovery preserving `.corrupt`.
   - `CasePlayer` + `CharacterStageSprite` + `AudioDirector`: displays localized DS nametag `AtlasTexture`, `personvanish` smooth fade (`mode=3/4`), `shift_background` pan, overlay `animation` sprites (`anim 60/61`), real `fademusic` volume ramp, damped `screen_shake`, `cmd30`/`bganim`/`cmd6B`/`cmd74`, and Quick Save/Load wired to `SaveService`.
   - Typed-array `SseqSynth` (`render_frames` inlined, swap-remove): `BGM002` `421.6`→`147.1 ms`/s (`6.80×` RT), `BGM023` `107.7`→`76.1 ms`/s (`13.14×` RT), `BGM024` `714.6`→`277.2 ms`/s (`3.61×` RT).
+  - **Visual fidelity root causes fixed & pixel-verified (2026-12-25):**
+    - `BgExtractor` now uses `AGYP` `arm9.bin` BG table `0xA95C4` (110 logical entries, 108 striped OK; `64,65` non-striped) + EN variant table `0xA869C` (18 localized pairs -> `bg_%03d_en.png`).
+    - BGs with `(flags & 0x0F) == 4` (e.g. Case 1 `bg_033`, `bg_035`) are **vertical `256×384`** (6 strips × 64 px), not `512×192`. `CasePlayer` crops wide/tall BGs with a `256×192` `AtlasTexture` viewport for scrolling.
+    - `CasePlayer._screen_fade` modes fixed (`1`=in from black, `2`=out to black, `3`=in from white flash, `4`=out to white).
+    - Stopped routing `cmd 0x2F animation` (`60`/`61`) and `cmd 0x69 bganim` (`98, 625–627`) into character `animations.json` (which drew Mia/Maya and Case 5 fragments over the opening scene).
+    - **Existing `user://` imports must re-import once** to rebuild `assets/bg/` and `definitions/backgrounds.json`.
   - Android touch fix: `App.tscn` + `PresentationHost` container layers (`OverlayLayer`, `FlowLayer`, `StageSlot`, `DialogueBar`) set to `MOUSE_FILTER_IGNORE` (previously invisible `OverlayLayer` swallowed all taps/clicks); `CasePlayer._on_tap_advance` ignores `DEVICE_ID_EMULATION` mouse events to prevent touch double-advance.
   - Arabic RTL probe: Godot `4.7.1` `TextServer` (`ICU / HarfBuzz / Graphite`) supports shaping & bidi (`FEATURE_BIDI_LAYOUT`, `FEATURE_SHAPING`); visual Arabic QA needs a licensed Arabic font (`ThemeDB.fallback_font` lacks Arabic glyphs).
   - Headless test suite: **`37 passed, 0 failed`**, zero engine errors. Full real `AGYP` v0 ROM Case 1 EN/FR opening E2E verified (`unknown_ops=[]`).

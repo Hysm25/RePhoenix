@@ -1,7 +1,7 @@
 # Project Status
 
 > Last updated: 2026-12-25
-> Current stage: **Phase 3 (Case 1 Opening Slice) UPGRADED & verified on desktop (37/37 synthetic tests + zero unknown ops in Case 1 EN/FR + typed-array `SseqSynth` 2.6× speedup + Android touch controls fixed).**
+> Current stage: **Phase 3 (Case 1 Opening Slice) — MAJOR VISUAL FIDELITY FIXES VERIFIED (ARM9 BG table `0xA95C4`/`0xA869C`, `256×384` vertical BG untiling, `screen_fade` modes corrected, bogus overlay anim calls removed; 37/37 tests + real pixel renders verified).**
 > **Android SAF / `content://`:** remains **UNVERIFIED / BLOCKED** until tested on a real Android 10+ APK build & device (Phase 2D-Android).
 > **Scope note:** Full investigation/courtroom/evidence/Court Record systems are **not** started yet; this slice covers Case 1 opening sections `0–1` (EN/FR).
 
@@ -49,7 +49,12 @@ godot --headless --path . --quit-after 3
 - Full real `AGYP` v0 ROM import + `CasePlayer` EN/FR E2E verification (read-only ROM, temp store deleted afterward):
   - Import: `668` files (`299` BGs, `286` char pairs / `708` tables / `9,340` frames, `53×2` EN/FR nametags, `74` scripts / `37` pairs, `179` seqs / `142` banks / `138` wave archives), `state=5` (`SUCCEEDED`), `23,908 ms`, `0` errors.
   - `NametagExtractor` visual check: **53/53 EN & 53/53 FR** nametags pixel-exact (verified `???`, `Phoenix`, `Alarmclock`/`Horloge`, `Mia`, `Judge`/`Juge`, `Payne`/`Boulay`, `Butz`/`Defès`, `Sahwit`/`Khavu`).
-  - `CasePlayer` EN (`2,962` ticks) & FR (`2,810` ticks): `start=true`, `saw_nametag=true`, mid-dialogue `quick_save(1)` + `quick_load(1)` both `true`, **`unknown_ops=[]`** (all 4 remaining opening ops `bganim`, `cmd30`, `cmd6B`, `cmd74` now handled).
+  - **Visual fidelity fixes (verified by actual rendered PNG inspection against `AGYP` v0 ROM):**
+    - **BG table mapping (`src/core/import/bg_extractor.gd` + `rom_validator.gd` + `content_import_service.gd`):** replaced sequential scan indices with the authoritative `AGYP` `arm9.bin` BG table at `0xA95C4` (`110` logical entries, `108` striped decoded cleanly; `bg_id=64,65` non-striped deferred) and EN variant table at `0xA869C` (`18` localized EN/FR pairs written as `bg_%03d.png` + `bg_%03d_en.png`, e.g., `bg_011` `BONJOUR`/`WELCOME`). Previously, FR/EN duplicates shifted `bg_id=33/34` to Bluecorp instead of Case 1's actual opening scenes.
+    - **Vertical `256×384` scrolling BGs:** BGs with `(flags & 0x0F) == 4` (incl. Case 1 `bg_033` Thinker statue and `bg_035` Sahwit over Cindy Stone) are now decoded as 6 strips × 64 px tall (`256×384`, zero seams/tearing) instead of `512×192`. `CasePlayer` displays wide/tall BGs via a `256×192` `AtlasTexture` viewport window with smooth `shift_background` panning.
+    - **`screen_fade` mode fix (`src/ui/case_player.gd`):** corrected inverted modes to match `AGYP` `script_01.bin` (`1`=fade IN from black, `2`=fade OUT to black, `3`=flash white / fade IN, `4`=fade OUT to white) with DS-tick speed. Previously, `mode=1` faded TO solid black and `mode=3` faded TO solid white.
+    - **Bogus overlay sprite fix (`src/ui/case_player.gd`):** stopped passing `cmd 0x2F animation` (`60`, `61`) and `cmd 0x69 bganim` (`98, 625/626/627`) into `CharExtractor`'s character `animations.json` (which erroneously drew Mia-in-Maya's-clothes and Case 5 sprite fragments on top of the opening scene). Verified `CharExtractor` character sprites (`anim_001` Phoenix, `anim_077` Mia, `anim_092` Judge, `anim_198` Larry, `anim_224` Sahwit) assemble pixel-accurately.
+    - **Note:** existing local `user://` content stores must **re-import** the `.nds` ROM once to regenerate `assets/bg/bg_XXX.png` and `definitions/backgrounds.json` with the corrected `arm9.bin` IDs and `256×384` layout.
 - Typed-array `SseqSynth` benchmark (`file_02.bin`, 32,728 Hz, host CPU — **not** Android; zero `NaN`/`Inf`, identical peaks):
   - `BGM002`: `421.59 ms` → **`147.11 ms`** / 1.0 s (`2.37×` → **`6.80×` RT**, peak `0.283`)
   - `BGM023`: `107.65 ms` → **`76.08 ms`** / 1.0 s (`9.29×` → **`13.14×` RT**, peak `0.392`)
