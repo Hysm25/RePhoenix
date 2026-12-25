@@ -8,6 +8,7 @@ const BgExtractorScript := preload("res://src/core/import/bg_extractor.gd")
 const CharExtractorScript := preload("res://src/core/import/char_extractor.gd")
 const ScriptExtractorScript := preload("res://src/core/import/script_extractor.gd")
 const SdatExtractorScript := preload("res://src/core/import/sdat_extractor.gd")
+const NametagExtractorScript := preload("res://src/core/import/nametag_extractor.gd")
 
 var _failures: Array[String] = []
 
@@ -226,6 +227,40 @@ func test_sdat_extractor_synthetic_and_invalid(_tree: SceneTree) -> void:
 	var bad := sdat.duplicate()
 	bad[0] = 0x58
 	_assert_eq(SdatExtractorScript.validate_sdat(bad)["ok"], false, "Reject bad SDAT magic")
+	ContentStoreScript.remove_tree_recursive(stage)
+
+
+func test_nametag_extractor_synthetic_sheets(_tree: SceneTree) -> void:
+	var stage := "user://test_nametag_ext_3"
+	ContentStoreScript.remove_tree_recursive(stage)
+
+	var blob := PackedByteArray()
+	blob.resize(0x2800)
+	# Palette at 0: color 1 = bright green (0x03E0)
+	blob[2] = 0xE0; blob[3] = 0x03
+	# Fill EN origin=0x40 and FR origin=0x1040 body tiles with index 1
+	for origin: int in [0x40, 0x1040]:
+		var body_start := origin + 0x400 + 0xC0
+		for i in range(body_start, mini(blob.size(), body_start + 0x100)):
+			blob[i] = 0x11
+
+	var files_map := {}
+	var res := NametagExtractorScript.extract_all(blob, stage, files_map, 0, 0x40, 0x1040, 2)
+	_assert_eq(res["ok"], true, "Nametag extract ok")
+	_assert_eq(res["count"], 2, "Nametag count")
+	_assert(files_map.has("assets/ui/nametags_en.png"), "EN atlas hashed")
+	_assert(files_map.has("assets/ui/nametags_fr.png"), "FR atlas hashed")
+	_assert(files_map.has("definitions/nametags.json"), "nametags.json hashed")
+
+	var img := Image.load_from_file(ProjectSettings.globalize_path(stage.path_join("assets/ui/nametags_en.png")))
+	_assert_eq(img.get_width(), NametagExtractorScript.ATLAS_COLS * NametagExtractorScript.TAG_WIDTH, "EN atlas width")
+	_assert_eq(img.get_height(), NametagExtractorScript.TAG_HEIGHT, "EN atlas height")
+	var px := img.get_pixel(0, 6)
+	_assert(px.g > 0.99 and px.a > 0.99, "Nametag pixel decoded green")
+
+	# Out-of-bounds rejected safely
+	var bad_res := NametagExtractorScript.extract_all(PackedByteArray([1, 2, 3]), stage, {}, 0, 0x40, 0x1040, 2)
+	_assert_eq(bad_res["ok"], false, "Reject truncated nametag input")
 	ContentStoreScript.remove_tree_recursive(stage)
 
 

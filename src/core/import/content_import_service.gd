@@ -8,6 +8,7 @@ extends RefCounted
 const RomValidatorScript := preload("res://src/core/import/rom_validator.gd")
 const BgExtractorScript := preload("res://src/core/import/bg_extractor.gd")
 const CharExtractorScript := preload("res://src/core/import/char_extractor.gd")
+const NametagExtractorScript := preload("res://src/core/import/nametag_extractor.gd")
 const ScriptExtractorScript := preload("res://src/core/import/script_extractor.gd")
 const SdatExtractorScript := preload("res://src/core/import/sdat_extractor.gd")
 const ContentStoreScript := preload("res://src/core/content/content_store.gd")
@@ -137,11 +138,16 @@ func start_import(
 		"allowed_profile": options.get("allowed_profile", {}),
 		"skip_bg": bool(options.get("skip_bg", false)),
 		"skip_chars": bool(options.get("skip_chars", false)),
+		"skip_nametags": bool(options.get("skip_nametags", false)),
 		"skip_scripts": bool(options.get("skip_scripts", false)),
 		"skip_audio": bool(options.get("skip_audio", false)),
 		"bg_scan_start": int(options.get("bg_scan_start", BgExtractorScript.DEFAULT_SCAN_START)),
 		"bg_scan_end": int(options.get("bg_scan_end", BgExtractorScript.DEFAULT_SCAN_END)),
 		"char_table_offset": int(options.get("char_table_offset", CharExtractorScript.DEFAULT_CHAR_TABLE_OFFSET)),
+		"nametag_pal_offset": int(options.get("nametag_pal_offset", NametagExtractorScript.DEFAULT_PAL_OFFSET)),
+		"nametag_en_origin": int(options.get("nametag_en_origin", NametagExtractorScript.DEFAULT_EN_ORIGIN)),
+		"nametag_fr_origin": int(options.get("nametag_fr_origin", NametagExtractorScript.DEFAULT_FR_ORIGIN)),
+		"nametag_count": int(options.get("nametag_count", NametagExtractorScript.DEFAULT_TAG_COUNT)),
 	}
 
 	if run_async:
@@ -297,6 +303,24 @@ func _run_import_job(job: Dictionary) -> void:
 			stats["character_pairs"] = int(ch_res.get("pairs", 0))
 			stats["animation_tables"] = int(ch_res.get("tables", 0))
 			stats["animation_frames"] = int(ch_res.get("frames", 0))
+
+		if not bool(job["skip_nametags"]):
+			_update(State.EXTRACTING, "Extracting localized speaker nametags...", 0.78)
+			var nt_res := NametagExtractorScript.extract_all(
+				file0,
+				staging_dir,
+				files_map,
+				int(job["nametag_pal_offset"]),
+				int(job["nametag_en_origin"]),
+				int(job["nametag_fr_origin"]),
+				int(job["nametag_count"])
+			)
+			if not bool(nt_res.get("ok", false)):
+				ContentStoreScript.remove_tree_recursive(staging_dir)
+				_cleanup_temp_source(rom_path, delete_temp)
+				_finish_error("extraction_error", str(nt_res.get("error", "Nametag extraction failed.")))
+				return
+			stats["nametags"] = int(nt_res.get("count", 0))
 
 		file0 = PackedByteArray()
 

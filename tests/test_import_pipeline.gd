@@ -54,6 +54,7 @@ func test_full_import_relaunch_corrupt_and_repair(_tree: SceneTree) -> void:
 		"bg_scan_start": 0,
 		"bg_scan_end": int(built["bg_end"]),
 		"char_table_offset": int(built["char_offset"]),
+		"skip_nametags": true,
 	}
 
 	var store := ContentStoreScript.new(live, staging)
