@@ -11,6 +11,9 @@ var _frame_idx: int = 0
 var _tick_accum: float = 0.0
 var _frame_ticks_left: int = 0
 var _hflip: bool = false
+var _vanish_active: bool = false
+var _vanish_target_alpha: float = 1.0
+var _vanish_speed_per_sec: float = 4.0
 
 
 func _ready() -> void:
@@ -28,15 +31,34 @@ func set_animation(atlas_tex: Texture2D, frames: Array, hflip: bool = false) -> 
 	queue_redraw()
 
 
+func start_vanish(fade_in: bool, speed: int = 1) -> void:
+	_vanish_active = true
+	_vanish_target_alpha = 1.0 if fade_in else 0.0
+	var ticks := 16.0 / maxf(1.0, float(speed))
+	_vanish_speed_per_sec = DS_TICKS_PER_SECOND / maxf(4.0, ticks)
+	if fade_in and modulate.a <= 0.01:
+		modulate.a = 0.0
+
+
 func clear_sprite() -> void:
 	_atlas_tex = null
 	_frames = []
 	_frame_idx = 0
 	_frame_ticks_left = 0
+	_vanish_active = false
+	modulate.a = 1.0
 	queue_redraw()
 
 
 func _process(delta: float) -> void:
+	if _vanish_active:
+		modulate.a = move_toward(modulate.a, _vanish_target_alpha, _vanish_speed_per_sec * delta)
+		if absf(modulate.a - _vanish_target_alpha) <= 0.01:
+			modulate.a = _vanish_target_alpha
+			_vanish_active = false
+			if _vanish_target_alpha <= 0.01:
+				clear_sprite()
+				return
 	if _atlas_tex == null or _frames.size() <= 1:
 		return
 	var cur_dur := int(_frames[_frame_idx].get("dur", 10))

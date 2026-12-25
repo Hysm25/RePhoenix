@@ -1,11 +1,13 @@
 class_name CasePlayer
 extends Node
-## Connects headless ScenarioRunner + CaseState to PresentationHost (Unified Stage)
-## and AudioDirector. Reads exclusively from ContentStore (never from the ROM).
+## Connects headless ScenarioRunner + CaseState to PresentationHost (Unified Stage),
+## AudioDirector, localized DS speaker nametags, and SaveService.
+## Reads exclusively from ContentStore (never from the ROM).
 ## Scope (Phase 3): playable Case 1 opening section (sections 0–1, EN or FR).
 
 const ContentStoreScript := preload("res://src/core/content/content_store.gd")
 const AudioDirectorScript := preload("res://src/core/audio/audio_director.gd")
+const SaveServiceScript := preload("res://src/core/saves/save_service.gd")
 const ScriptParserScript := preload("res://src/runtime/script_parser.gd")
 const CaseStateScript := preload("res://src/runtime/case_state.gd")
 const PresentationPortScript := preload("res://src/runtime/presentation_port.gd")
@@ -14,6 +16,7 @@ const CharacterStageSpriteScript := preload("res://src/ui/character_stage_sprite
 
 signal closed
 
+const DS_TICKS_PER_SECOND := 59.8261
 const TEXT_COLORS: Array[Color] = [
 	Color(1.0, 1.0, 1.0), # 0 white
 	Color(1.0, 0.42, 0.42), # 1 red
@@ -31,11 +34,20 @@ class StagePort extends PresentationPortScript:
 	func show_background(bg_id: int, _shift: int) -> void:
 		owner._show_bg(bg_id)
 
+	func shift_background(direction: int, speed: int) -> void:
+		owner._shift_background(direction, speed)
+
 	func show_person(_person_id: int, _placement: int, hflip: int, talk_anim: int, idle_anim: int) -> void:
 		owner._show_person(talk_anim, idle_anim, hflip != 0)
 
 	func hide_person() -> void:
 		owner._hide_person()
+
+	func person_vanish(mode: int, speed: int) -> void:
+		owner._person_vanish(mode, speed)
+
+	func play_animation(anim_id: int, state: int) -> void:
+		owner._play_overlay_animation(anim_id, state)
 
 	func set_speaker(speaker_id: int, _side: int) -> void:
 		owner._set_speaker(speaker_id)
@@ -55,9 +67,8 @@ class StagePort extends PresentationPortScript:
 	func play_music(music_id: int, _fade_ticks: int) -> void:
 		owner._play_music(music_id)
 
-	func fade_music(music_id: int, _ticks: int) -> void:
-		if music_id == 255:
-			owner._play_music(255)
+	func fade_music(music_id: int, ticks: int) -> void:
+		owner._fade_music(music_id, ticks)
 
 	func pause_music(paused: bool) -> void:
 		if owner._audio != null:
@@ -80,27 +91,40 @@ var state: CaseStateScript
 
 var _store: ContentStoreScript
 var _audio: AudioDirectorScript
+var _saves: SaveServiceScript
 var _stage_slot: Control
 var _dialogue_bar: Control
 var _stage_root: Control
 var _bg_rect: TextureRect
 var _char_sprite: CharacterStageSpriteScript
+var _overlay_sprite: CharacterStageSpriteScript
 var _fade_rect: ColorRect
 var _dialogue_root: PanelContainer
+var _speaker_tag: TextureRect
 var _speaker_label: Label
 var _text_label: Label
 var _prompt_label: Label
 var _choices_box: HBoxContainer
+var _save_btn: Button
+var _load_btn: Button
 var _close_btn: Button
 
 var _bg_cache: Dictionary = {} # bg_id -> Texture2D
 var _atlas_cache: Dictionary = {} # pair_id -> Texture2D
 var _anim_by_id: Dictionary = {} # anim_id -> {pair, frames}
 var _char_by_pair: Dictionary = {} # pair_id -> atlas rel path
+var _nametag_meta: Dictionary = {}
+var _nametag_sheets: Dictionary = {} # locale -> Texture2D
 var _defs_loaded: bool = false
 var _active: bool = false
+var _locale: String = "en"
+var _notice_timer: float = 0.0
+
 var _shake_ticks: int = 0
 var _shake_intensity: int = 0
+var _bg_base_pos: Vector2 = Vector2.ZERO
+var _bg_shift_offset: Vector2 = Vector2.ZERO
+var _bg_shift_vel: Vector2 = Vector2.ZERO
 var _fade_alpha: float = 0.0
 var _fade_target: float = 0.0
 var _fade_speed: float = 4.0
@@ -114,10 +138,12 @@ func setup(
 	store: ContentStoreScript,
 	audio: AudioDirectorScript,
 	stage_slot: Control,
-	dialogue_bar: Control
+	dialogue_bar: Control,
+	save_service: SaveServiceScript = null
 ) -> void:
 	_store = store
 	_audio = audio
+	_saves = save_service if save_service != null else SaveServiceScript.new()
 	_stage_slot = stage_slot
 	_dialogue_bar = dialogue_bar
 	_build_views()
@@ -127,6 +153,7 @@ func start_case1_opening(locale: String = "en", optional_fast_text: bool = false
 	if _store == null or not _store.is_content_ready():
 		return {"ok": false, "error": "Content store is not ready."}
 
+	_locale = locale
 	_ensure_definitions_loaded()
 	if _audio != null:
 		var sdat_path := _store.get_asset_path("assets/audio/sdat.bin")
@@ -151,12 +178,52 @@ func start_case1_opening(locale: String = "en", optional_fast_text: bool = false
 	_stage_root.visible = true
 	_dialogue_root.visible = true
 	_bg_rect.texture = null
+	_bg_shift_offset = Vector2.ZERO
+	_bg_shift_vel = Vector2.ZERO
 	_char_sprite.clear_sprite()
+	_overlay_sprite.clear_sprite()
+	_speaker_tag.visible = false
+	_speaker_label.text = ""
 	_fade_alpha = 0.0
 	_fade_target = 0.0
 	_fade_rect.color = Color(0, 0, 0, 0)
 	_active = true
+	_refresh_save_buttons()
 	return {"ok": true, "sections": int(parsed.get("num_sections", 0)), "texts": int(parsed.get("text_count", 0))}
+
+
+func quick_save(slot: int = 1) -> Dictionary:
+	if not _active or state == null or _saves == null:
+		return {"ok": false, "error_message": "No active scenario."}
+	var label := "Case 1 [%s] sec %d" % [_locale.to_upper(), state.section_id]
+	var res := _saves.save_slot(slot, state.to_dict(), label)
+	if bool(res.get("ok", false)):
+		_flash_notice("Saved slot %d" % slot)
+	else:
+		_flash_notice(str(res.get("error_message", "Save failed")))
+	_refresh_save_buttons()
+	return res
+
+
+func quick_load(slot: int = 1) -> Dictionary:
+	if _saves == null or runner == null:
+		return {"ok": false, "error_message": "Save service unavailable."}
+	var res := _saves.load_slot(slot, true)
+	if not bool(res.get("ok", false)):
+		_flash_notice(str(res.get("error_message", "Load failed")))
+		return res
+	var restored := CaseStateScript.new()
+	if not restored.from_dict(res["payload"]):
+		_flash_notice("Incompatible save data")
+		return {"ok": false, "error_message": "Incompatible save data."}
+	if not runner.restore_from_saved_state(restored):
+		_flash_notice("Could not restore section %d" % restored.section_id)
+		return {"ok": false, "error_message": "Could not restore section."}
+	state = restored
+	_locale = restored.locale
+	var msg := "Loaded slot %d (recovered backup)" % slot if bool(res.get("recovered_from_backup", false)) else "Loaded slot %d" % slot
+	_flash_notice(msg)
+	return {"ok": true, "recovered_from_backup": bool(res.get("recovered_from_backup", false))}
 
 
 func stop() -> void:
@@ -186,6 +253,10 @@ func _process(delta: float) -> void:
 	runner.update_seconds(delta)
 	_update_talking_sprite()
 	_update_effects(delta)
+	if _notice_timer > 0.0:
+		_notice_timer -= delta
+		if _notice_timer <= 0.0 and runner.get_mode() != ScenarioRunnerScript.RunMode.WAIT_ADVANCE:
+			_prompt_label.text = ""
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -203,6 +274,7 @@ func _build_views() -> void:
 	_stage_root = Control.new()
 	_stage_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_stage_root.visible = false
+	_stage_root.clip_contents = true
 	_stage_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_stage_root.gui_input.connect(_on_tap_advance)
 	_stage_slot.add_child(_stage_root)
@@ -214,6 +286,10 @@ func _build_views() -> void:
 	_bg_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_stage_root.add_child(_bg_rect)
+
+	_overlay_sprite = CharacterStageSpriteScript.new()
+	_overlay_sprite.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_stage_root.add_child(_overlay_sprite)
 
 	_char_sprite = CharacterStageSpriteScript.new()
 	_char_sprite.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -234,8 +310,8 @@ func _build_views() -> void:
 	var dm := MarginContainer.new()
 	dm.add_theme_constant_override("margin_left", 16)
 	dm.add_theme_constant_override("margin_right", 16)
-	dm.add_theme_constant_override("margin_top", 10)
-	dm.add_theme_constant_override("margin_bottom", 10)
+	dm.add_theme_constant_override("margin_top", 8)
+	dm.add_theme_constant_override("margin_bottom", 8)
 	dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialogue_root.add_child(dm)
 
@@ -245,8 +321,16 @@ func _build_views() -> void:
 	dm.add_child(vbox)
 
 	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 10)
+	top_row.add_theme_constant_override("separation", 8)
 	vbox.add_child(top_row)
+
+	_speaker_tag = TextureRect.new()
+	_speaker_tag.visible = false
+	_speaker_tag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_speaker_tag.custom_minimum_size = Vector2(96, 26)
+	_speaker_tag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_speaker_tag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	top_row.add_child(_speaker_tag)
 
 	_speaker_label = Label.new()
 	_speaker_label.text = ""
@@ -254,6 +338,18 @@ func _build_views() -> void:
 	_speaker_label.modulate = Color(0.85, 0.9, 1.0)
 	_speaker_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(_speaker_label)
+
+	_save_btn = Button.new()
+	_save_btn.text = "Save"
+	_save_btn.focus_mode = Control.FOCUS_NONE
+	_save_btn.pressed.connect(func() -> void: quick_save(1))
+	top_row.add_child(_save_btn)
+
+	_load_btn = Button.new()
+	_load_btn.text = "Load"
+	_load_btn.focus_mode = Control.FOCUS_NONE
+	_load_btn.pressed.connect(func() -> void: quick_load(1))
+	top_row.add_child(_load_btn)
 
 	_close_btn = Button.new()
 	_close_btn.text = "Exit"
@@ -282,7 +378,7 @@ func _build_views() -> void:
 	_prompt_label = Label.new()
 	_prompt_label.text = ""
 	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_prompt_label.add_theme_font_size_override("font_size", 16)
+	_prompt_label.add_theme_font_size_override("font_size", 15)
 	_prompt_label.modulate = Color(0.95, 0.85, 0.45)
 	bottom_row.add_child(_prompt_label)
 
@@ -317,8 +413,24 @@ func _ensure_definitions_loaded() -> void:
 					"frames": anim.get("frames", []),
 				}
 
+	var nt_path := _store.get_asset_path("definitions/nametags.json")
+	if not nt_path.is_empty() and FileAccess.file_exists(nt_path):
+		var nj := JSON.new()
+		if nj.parse(FileAccess.get_file_as_string(nt_path)) == OK and typeof(nj.data) == TYPE_DICTIONARY:
+			_nametag_meta = nj.data
+			var sheets: Dictionary = _nametag_meta.get("sheets", {})
+			for lang_key: Variant in sheets.keys():
+				var rel := str(sheets[lang_key])
+				var p := _store.get_asset_path(rel)
+				if not p.is_empty() and FileAccess.file_exists(p):
+					var img := Image.load_from_file(ProjectSettings.globalize_path(p))
+					if img != null and not img.is_empty():
+						_nametag_sheets[str(lang_key)] = ImageTexture.create_from_image(img)
+
 
 func _show_bg(bg_id: int) -> void:
+	_bg_shift_offset = Vector2.ZERO
+	_bg_shift_vel = Vector2.ZERO
 	if bg_id == 4095:
 		_bg_rect.texture = null
 		return
@@ -332,6 +444,21 @@ func _show_bg(bg_id: int) -> void:
 	_bg_rect.texture = _bg_cache.get(bg_id, null)
 
 
+func _shift_background(direction: int, speed: int) -> void:
+	var mag := maxf(1.0, float(speed)) * DS_TICKS_PER_SECOND * (_stage_root.size.y / 192.0) * 0.25
+	match direction:
+		0: # left
+			_bg_shift_vel = Vector2(-mag, 0.0)
+		1: # right
+			_bg_shift_vel = Vector2(mag, 0.0)
+		2: # up
+			_bg_shift_vel = Vector2(0.0, -mag)
+		3: # down
+			_bg_shift_vel = Vector2(0.0, mag)
+		_:
+			_bg_shift_vel = Vector2.ZERO
+
+
 func _show_person(talk_anim: int, idle_anim: int, hflip: bool) -> void:
 	_talking_anim = talk_anim
 	_idle_anim = idle_anim
@@ -340,7 +467,8 @@ func _show_person(talk_anim: int, idle_anim: int, hflip: bool) -> void:
 		_hide_person()
 		return
 	_last_showing_talk = false
-	_apply_anim_id(idle_anim if idle_anim > 0 else talk_anim)
+	_char_sprite.modulate.a = 1.0
+	_apply_anim_id(_char_sprite, idle_anim if idle_anim > 0 else talk_anim, hflip)
 
 
 func _hide_person() -> void:
@@ -349,24 +477,37 @@ func _hide_person() -> void:
 	_char_sprite.clear_sprite()
 
 
+func _person_vanish(mode: int, speed: int) -> void:
+	if mode == 3:
+		_char_sprite.start_vanish(true, speed)
+	elif mode == 4:
+		_char_sprite.start_vanish(false, speed)
+
+
+func _play_overlay_animation(anim_id: int, state_flag: int) -> void:
+	if state_flag == 0:
+		_overlay_sprite.clear_sprite()
+	elif _anim_by_id.has(anim_id):
+		_apply_anim_id(_overlay_sprite, anim_id, false)
+
+
 func _update_talking_sprite() -> void:
 	if _talking_anim <= 0 or _talking_anim == _idle_anim:
 		return
 	var is_talking := runner.get_mode() == ScenarioRunnerScript.RunMode.STREAMING_TEXT
 	if is_talking != _last_showing_talk:
 		_last_showing_talk = is_talking
-		_apply_anim_id(_talking_anim if is_talking else _idle_anim)
+		_apply_anim_id(_char_sprite, _talking_anim if is_talking else _idle_anim, _char_hflip)
 
 
-func _apply_anim_id(anim_id: int) -> void:
+func _apply_anim_id(target: CharacterStageSpriteScript, anim_id: int, hflip: bool) -> void:
 	if anim_id <= 0 or not _anim_by_id.has(anim_id):
-		_char_sprite.clear_sprite()
+		target.clear_sprite()
 		return
 	var info: Dictionary = _anim_by_id[anim_id]
-	var pair_id := int(info["pair"])
-	var tex := _load_atlas(pair_id)
+	var tex := _load_atlas(int(info["pair"]))
 	if tex != null:
-		_char_sprite.set_animation(tex, info["frames"], _char_hflip)
+		target.set_animation(tex, info["frames"], hflip)
 
 
 func _load_atlas(pair_id: int) -> Texture2D:
@@ -387,11 +528,31 @@ func _load_atlas(pair_id: int) -> Texture2D:
 
 
 func _set_speaker(speaker_id: int) -> void:
-	_speaker_label.text = "" if speaker_id == 0 else "Speaker #%d" % speaker_id
+	if speaker_id <= 0:
+		_speaker_tag.visible = false
+		_speaker_label.text = ""
+		return
+	var sheet: Texture2D = _nametag_sheets.get(_locale, _nametag_sheets.get("en", null))
+	var tag_count := int(_nametag_meta.get("tag_count", 0))
+	if sheet != null and speaker_id <= tag_count:
+		var tw := int(_nametag_meta.get("tag_width", 48))
+		var th := int(_nametag_meta.get("tag_height", 13))
+		var cols := maxi(1, int(_nametag_meta.get("atlas_cols", 5)))
+		var idx := speaker_id - int(_nametag_meta.get("id_offset", 1))
+		var atlas := AtlasTexture.new()
+		atlas.atlas = sheet
+		atlas.region = Rect2((idx % cols) * tw, (idx / cols) * th, tw, th)
+		_speaker_tag.texture = atlas
+		_speaker_tag.visible = true
+		_speaker_label.text = ""
+	else:
+		_speaker_tag.visible = false
+		_speaker_label.text = "Speaker #%d" % speaker_id
 
 
 func _set_textbox_visible(visible: bool) -> void:
 	_text_label.visible = visible
+	_speaker_tag.visible = visible and _speaker_tag.texture != null and state != null and state.speaker_id > 0
 	_speaker_label.visible = visible
 	_prompt_label.visible = visible
 
@@ -401,20 +562,21 @@ func _set_text_state(text: String, revealed_chars: int, color: int, centered: bo
 	_text_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if centered else HORIZONTAL_ALIGNMENT_LEFT
 	var c_idx := clampi(color, 0, TEXT_COLORS.size() - 1)
 	_text_label.add_theme_color_override("font_color", TEXT_COLORS[c_idx])
-	_prompt_label.text = "▼" if awaiting_advance else ""
+	if _notice_timer <= 0.0:
+		_prompt_label.text = "▼" if awaiting_advance else ""
 
 
 func _screen_fade(_delay_ticks: int, mode: int, delta: int, target: int) -> void:
-	# Modes: 0=from_black, 1=to_black, 2=from_white, 3=to_white (simplified faithful visual cue)
+	# 0=from_black, 1=to_black, 2=from_white, 3=to_white
 	var is_white := mode in [2, 3, 4]
 	var rgb := Color(1, 1, 1) if is_white else Color(0, 0, 0)
-	_fade_rect.color = Color(rgb.r, rgb.g, rgb.b, _fade_alpha)
 	var target_norm := clampf(float(target) / 31.0, 0.0, 1.0)
 	if mode == 1 or mode == 3:
 		_fade_target = target_norm
 	else:
 		_fade_alpha = target_norm
 		_fade_target = 0.0
+	_fade_rect.color = Color(rgb.r, rgb.g, rgb.b, _fade_alpha)
 	_fade_speed = maxf(1.5, float(maxi(1, delta)) * 2.0)
 
 
@@ -428,20 +590,30 @@ func _update_effects(delta: float) -> void:
 		_fade_alpha = move_toward(_fade_alpha, _fade_target, _fade_speed * delta)
 		var c := _fade_rect.color
 		_fade_rect.color = Color(c.r, c.g, c.b, _fade_alpha)
+	if _bg_shift_vel != Vector2.ZERO:
+		var max_shift := _stage_root.size.y * 0.12
+		_bg_shift_offset += _bg_shift_vel * delta
+		_bg_shift_offset.x = clampf(_bg_shift_offset.x, -max_shift, max_shift)
+		_bg_shift_offset.y = clampf(_bg_shift_offset.y, -max_shift, max_shift)
+	var shake_off := Vector2.ZERO
 	if _shake_ticks > 0:
 		_shake_ticks -= 1
-		var ox := randf_range(-float(_shake_intensity), float(_shake_intensity))
-		var oy := randf_range(-float(_shake_intensity), float(_shake_intensity))
-		_bg_rect.position = Vector2(ox, oy)
-		_char_sprite.position = Vector2(ox, oy)
-	elif _bg_rect.position != Vector2.ZERO:
-		_bg_rect.position = Vector2.ZERO
-		_char_sprite.position = Vector2.ZERO
+		var decay := clampf(float(_shake_ticks) / 15.0, 0.25, 1.0)
+		var amp := float(_shake_intensity) * decay
+		shake_off = Vector2(randf_range(-amp, amp), randf_range(-amp, amp))
+	_bg_rect.position = _bg_base_pos + _bg_shift_offset + shake_off
+	_char_sprite.position = shake_off
+	_overlay_sprite.position = shake_off
 
 
 func _play_music(music_id: int) -> void:
 	if _audio != null:
 		_audio.play_music(music_id)
+
+
+func _fade_music(music_id: int, ticks: int) -> void:
+	if _audio != null:
+		_audio.fade_music(ticks, music_id == 0 or music_id == 255)
 
 
 func _show_choices(targets: Array) -> void:
@@ -459,6 +631,17 @@ func _show_choices(targets: Array) -> void:
 func _clear_choices() -> void:
 	for child: Node in _choices_box.get_children():
 		child.queue_free()
+
+
+func _refresh_save_buttons() -> void:
+	if _load_btn != null and _saves != null:
+		_load_btn.disabled = not _saves.has_slot(1)
+
+
+func _flash_notice(msg: String) -> void:
+	if _prompt_label != null:
+		_prompt_label.text = msg
+		_notice_timer = 2.0
 
 
 func _on_playback_finished() -> void:

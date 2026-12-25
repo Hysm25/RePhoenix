@@ -233,6 +233,76 @@ func test_case_player_loads_and_steps_synthetic_store(tree: SceneTree) -> void:
 	ContentStoreScript.remove_tree_recursive(root)
 
 
+func test_case_player_save_restore_and_personvanish(tree: SceneTree) -> void:
+	var root := "user://test_case_player_save_3"
+	var live := root.path_join("live")
+	var staging := root.path_join("staging")
+	var save_dir := root.path_join("saves")
+	ContentStoreScript.remove_tree_recursive(root)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(live.path_join("scripts/raw")))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(live.path_join("assets/bg")))
+
+	var sc := _build_minimal_script_bin([
+		[0x1B, 0, 0x31, 3, 2, 0x1C, 0, 0x0B, 1, 128 + 17, 128 + 44, 0x02], # bg 0, personvanish(3,2), show, "Hi", paragraph
+		[0x31, 4, 1, 0x15], # personvanish(4,1), halt
+	])
+	var f_sc := FileAccess.open(live.path_join("scripts/raw/script_01.bin"), FileAccess.WRITE)
+	f_sc.store_buffer(sc)
+	f_sc.close()
+	var img := Image.create(256, 192, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.3, 0.3, 0.7, 1.0))
+	var bg_png := img.save_png_to_buffer()
+	var f_bg := FileAccess.open(live.path_join("assets/bg/bg_000.png"), FileAccess.WRITE)
+	f_bg.store_buffer(bg_png)
+	f_bg.close()
+	ContentStoreScript.write_manifest(live, {
+		"schema_version": ContentStoreScript.SCHEMA_VERSION,
+		"importer_version": ContentStoreScript.IMPORTER_VERSION,
+		"rom_game_code": "SYNT",
+		"rom_version": 0,
+		"rom_sha256": "d".repeat(64),
+		"files": {
+			"scripts/raw/script_01.bin": NdsCodecScript.sha256_bytes(sc),
+			"assets/bg/bg_000.png": NdsCodecScript.sha256_bytes(bg_png),
+		},
+	})
+
+	var SaveServiceScript := preload("res://src/core/saves/save_service.gd")
+	var store := ContentStoreScript.new(live, staging)
+	var saves := SaveServiceScript.new(save_dir)
+	var stage_slot := Control.new()
+	var dialogue_bar := Control.new()
+	var player := CasePlayerScript.new()
+	tree.root.add_child(stage_slot)
+	tree.root.add_child(dialogue_bar)
+	tree.root.add_child(player)
+	player.setup(store, null, stage_slot, dialogue_bar, saves)
+	player.start_case1_opening("en", true)
+	player.runner.step_tick()
+	_assert_eq(player.state.character_visible, true, "personvanish(3) marks character visible")
+	_assert_eq(player.quick_save(1)["ok"], true, "Quick save mid-dialogue ok")
+
+	player.advance()
+	player.runner.step_tick()
+	_assert_eq(player.state.character_visible, false, "personvanish(4) hides character")
+	_assert_eq(player.runner.get_mode(), ScenarioRunnerScript.RunMode.HALTED, "Reached halt")
+
+	var lres := player.quick_load(1)
+	_assert_eq(lres["ok"], true, "Quick load restores saved state")
+	_assert_eq(player.state.section_id, 0, "Restored back to section 0")
+	_assert_eq(player.state.character_visible, true, "Restored character_visible=true")
+	_assert_eq(player._text_label.text, "Hi", "Restored dialogue text")
+
+	player.stop()
+	tree.root.remove_child(player)
+	tree.root.remove_child(dialogue_bar)
+	tree.root.remove_child(stage_slot)
+	player.free()
+	dialogue_bar.free()
+	stage_slot.free()
+	ContentStoreScript.remove_tree_recursive(root)
+
+
 static func _build_minimal_script_bin(sections: Array) -> PackedByteArray:
 	var header_size := 4 + sections.size() * 4
 	var body := PackedByteArray()

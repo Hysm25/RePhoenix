@@ -83,6 +83,38 @@ func get_pending_choices() -> Array[int]:
 	return _pending_choice_targets.duplicate()
 
 
+func restore_from_saved_state(saved_state: CaseStateScript) -> bool:
+	if saved_state == null or not _sections.has(saved_state.section_id):
+		return false
+	state = saved_state
+	_wait_ticks_left = 0
+	_char_tick_counter = 0
+	_pending_choice_targets.clear()
+	_pending_auto_clear = false
+	_last_advance_needed_clear = false
+
+	# Re-emit semantic visuals/audio so the UI matches the restored state immediately.
+	port.show_background(state.bg_id, state.bg_shift)
+	if state.character_visible and (state.character_talk_anim > 0 or state.character_idle_anim > 0):
+		port.show_person(state.character_id, state.character_placement, state.character_hflip, state.character_talk_anim, state.character_idle_anim)
+	else:
+		port.hide_person()
+	port.set_speaker(state.speaker_id, state.speaker_side)
+	port.set_textbox_visible(state.textbox_visible)
+	port.set_court_record_hidden(state.court_record_hidden)
+	port.set_lifebar_visible(state.lifebar_visible)
+	port.play_music(state.music_id, 0)
+	if state.music_paused:
+		port.pause_music(true)
+	if not state.active_text.is_empty():
+		var fully_revealed := state.revealed_chars >= state.active_text.length()
+		port.set_text_state(state.active_text, state.revealed_chars, state.text_color, state.center_text, fully_revealed)
+		_mode = RunMode.WAIT_ADVANCE if fully_revealed else RunMode.STREAMING_TEXT
+	else:
+		_mode = RunMode.RUNNING
+	return true
+
+
 func update_seconds(delta_sec: float) -> void:
 	if _mode in [RunMode.IDLE, RunMode.WAIT_ADVANCE, RunMode.WAIT_CHOICE, RunMode.HALTED, RunMode.FINISHED]:
 		return
@@ -265,6 +297,15 @@ func _execute_command(cmd: Dictionary) -> void:
 		"hideperson":
 			state.character_visible = false
 			port.hide_person()
+		"personvanish":
+			var p_args: Array = cmd.get("args", [])
+			var v_mode := int(p_args[0]) if p_args.size() > 0 else 4
+			var v_speed := int(p_args[1]) if p_args.size() > 1 else 1
+			if v_mode == 3:
+				state.character_visible = true
+			elif v_mode == 4:
+				state.character_visible = false
+			port.person_vanish(v_mode, v_speed)
 		"animation":
 			port.play_animation(int(cmd.get("id", 0)), int(cmd.get("state", 0)))
 		"screen_fade":

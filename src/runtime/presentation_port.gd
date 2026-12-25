@@ -20,6 +20,10 @@ func hide_person() -> void:
 	pass
 
 
+func person_vanish(_mode: int, _speed: int) -> void:
+	pass
+
+
 func play_animation(_anim_id: int, _state: int) -> void:
 	pass
 
