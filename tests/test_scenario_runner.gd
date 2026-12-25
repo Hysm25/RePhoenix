@@ -315,6 +315,18 @@ func test_case_player_save_restore_and_personvanish(tree: SceneTree) -> void:
 	_assert_eq(player.state.character_visible, true, "Restored character_visible=true")
 	_assert_eq(player._text_label.text, "Hi", "Restored dialogue text")
 
+	# Verify corrected screen_fade modes (AGYP script_01.bin: 1=in black, 2=out black, 3=in white, 4=out white)
+	player._screen_fade(1, 1, 1, 31)
+	_assert_eq(player._fade_alpha, 1.0, "fade mode 1 starts black")
+	_assert_eq(player._fade_target, 0.0, "fade mode 1 fades IN to transparent")
+	player._screen_fade(1, 2, 1, 31)
+	_assert_eq(player._fade_alpha, 0.0, "fade mode 2 starts transparent")
+	_assert_eq(player._fade_target, 1.0, "fade mode 2 fades OUT to black")
+	player._screen_fade(1, 3, 8, 31)
+	_assert_eq(player._fade_alpha, 1.0, "fade mode 3 starts white")
+	_assert_eq(player._fade_target, 0.0, "fade mode 3 flashes white and fades IN")
+	_assert(player._fade_rect.color.r > 0.9, "fade mode 3 is white")
+
 	player.stop()
 	tree.root.remove_child(player)
 	tree.root.remove_child(dialogue_bar)

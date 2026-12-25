@@ -31,8 +31,8 @@ class StagePort extends PresentationPortScript:
 	func _init(p_owner: CasePlayer) -> void:
 		owner = p_owner
 
-	func show_background(bg_id: int, _shift: int) -> void:
-		owner._show_bg(bg_id)
+	func show_background(bg_id: int, shift: int) -> void:
+		owner._show_bg(bg_id, shift)
 
 	func shift_background(direction: int, speed: int) -> void:
 		owner._shift_background(direction, speed)
@@ -121,7 +121,12 @@ var _save_btn: Button
 var _load_btn: Button
 var _close_btn: Button
 
-var _bg_cache: Dictionary = {} # bg_id -> Texture2D
+var _bg_cache: Dictionary = {} # "locale:bg_id" -> Texture2D
+var _bg_meta: Dictionary = {} # bg_id -> metadata dict
+var _bg_active_atlas: AtlasTexture
+var _bg_scroll_pos: Vector2 = Vector2.ZERO
+var _bg_scroll_vel: Vector2 = Vector2.ZERO
+var _bg_tex_size: Vector2 = Vector2(256, 192)
 var _atlas_cache: Dictionary = {} # pair_id -> Texture2D
 var _anim_by_id: Dictionary = {} # anim_id -> {pair, frames}
 var _char_by_pair: Dictionary = {} # pair_id -> atlas rel path
@@ -190,6 +195,9 @@ func start_case1_opening(locale: String = "en", optional_fast_text: bool = false
 	_stage_root.visible = true
 	_dialogue_root.visible = true
 	_bg_rect.texture = null
+	_bg_active_atlas = null
+	_bg_scroll_pos = Vector2.ZERO
+	_bg_scroll_vel = Vector2.ZERO
 	_bg_shift_offset = Vector2.ZERO
 	_bg_shift_vel = Vector2.ZERO
 	_char_sprite.clear_sprite()
@@ -420,6 +428,13 @@ func _ensure_definitions_loaded() -> void:
 	if _defs_loaded or _store == null:
 		return
 	_defs_loaded = true
+	var bg_meta_path := _store.get_asset_path("definitions/backgrounds.json")
+	if not bg_meta_path.is_empty() and FileAccess.file_exists(bg_meta_path):
+		var bj := JSON.new()
+		if bj.parse(FileAccess.get_file_as_string(bg_meta_path)) == OK and typeof(bj.data) == TYPE_DICTIONARY:
+			for entry: Dictionary in bj.data.get("backgrounds", []):
+				_bg_meta[int(entry["id"])] = entry
+
 	var c_path := _store.get_asset_path("definitions/characters.json")
 	if not c_path.is_empty() and FileAccess.file_exists(c_path):
 		var cj := JSON.new()
@@ -452,32 +467,76 @@ func _ensure_definitions_loaded() -> void:
 						_nametag_sheets[str(lang_key)] = ImageTexture.create_from_image(img)
 
 
-func _show_bg(bg_id: int) -> void:
+func _show_bg(bg_id: int, shift: int = 0) -> void:
 	_bg_shift_offset = Vector2.ZERO
 	_bg_shift_vel = Vector2.ZERO
+	_bg_scroll_vel = Vector2.ZERO
+	_bg_scroll_pos = Vector2.ZERO
+	_bg_active_atlas = null
 	if bg_id == 4095:
 		_bg_rect.texture = null
 		return
-	if not _bg_cache.has(bg_id):
-		var rel := "assets/bg/bg_%03d.png" % bg_id
+	var cache_key := "%s:%d" % [_locale, bg_id]
+	var tex: Texture2D = _bg_cache.get(cache_key, null)
+	if tex == null:
+		var rel := ""
+		if _bg_meta.has(bg_id):
+			var meta: Dictionary = _bg_meta[bg_id]
+			if _locale == "en" and meta.has("asset_en"):
+				rel = str(meta["asset_en"])
+			else:
+				rel = str(meta.get("asset", "assets/bg/bg_%03d.png" % bg_id))
+		else:
+			var en_rel := "assets/bg/bg_%03d_en.png" % bg_id
+			var en_path := _store.get_asset_path(en_rel)
+			rel = en_rel if (_locale == "en" and not en_path.is_empty() and FileAccess.file_exists(en_path)) else ("assets/bg/bg_%03d.png" % bg_id)
 		var path := _store.get_asset_path(rel)
 		if not path.is_empty() and FileAccess.file_exists(path):
 			var img := Image.load_from_file(ProjectSettings.globalize_path(path))
 			if img != null and not img.is_empty():
-				_bg_cache[bg_id] = ImageTexture.create_from_image(img)
-	_bg_rect.texture = _bg_cache.get(bg_id, null)
+				tex = ImageTexture.create_from_image(img)
+				_bg_cache[cache_key] = tex
+	if tex == null:
+		_bg_rect.texture = null
+		return
+	_bg_tex_size = Vector2(tex.get_width(), tex.get_height())
+	if _bg_tex_size.x > 256.0 or _bg_tex_size.y > 192.0:
+		var atlas := AtlasTexture.new()
+		atlas.atlas = tex
+		var start_x := maxf(0.0, _bg_tex_size.x - 256.0) if (shift != 0 and _bg_tex_size.x > 256.0) else 0.0
+		var start_y := maxf(0.0, _bg_tex_size.y - 192.0) if (shift != 0 and _bg_tex_size.y > 192.0) else 0.0
+		_bg_scroll_pos = Vector2(start_x, start_y)
+		atlas.region = Rect2(_bg_scroll_pos, Vector2(256.0, 192.0))
+		_bg_active_atlas = atlas
+		_bg_rect.texture = atlas
+	else:
+		_bg_rect.texture = tex
 
 
 func _shift_background(direction: int, speed: int) -> void:
+	if _bg_active_atlas != null:
+		var ds_speed := maxf(1.0, float(speed)) * DS_TICKS_PER_SECOND * 0.5
+		match direction:
+			0: # left
+				_bg_scroll_vel = Vector2(-ds_speed, 0.0)
+			1: # right
+				_bg_scroll_vel = Vector2(ds_speed, 0.0)
+			2: # up
+				_bg_scroll_vel = Vector2(0.0, -ds_speed)
+			3: # down
+				_bg_scroll_vel = Vector2(0.0, ds_speed)
+			_:
+				_bg_scroll_vel = Vector2.ZERO
+		return
 	var mag := maxf(1.0, float(speed)) * DS_TICKS_PER_SECOND * (_stage_root.size.y / 192.0) * 0.25
 	match direction:
-		0: # left
+		0:
 			_bg_shift_vel = Vector2(-mag, 0.0)
-		1: # right
+		1:
 			_bg_shift_vel = Vector2(mag, 0.0)
-		2: # up
+		2:
 			_bg_shift_vel = Vector2(0.0, -mag)
-		3: # down
+		3:
 			_bg_shift_vel = Vector2(0.0, mag)
 		_:
 			_bg_shift_vel = Vector2.ZERO
@@ -508,11 +567,12 @@ func _person_vanish(mode: int, speed: int) -> void:
 		_char_sprite.start_vanish(false, speed)
 
 
-func _play_overlay_animation(anim_id: int, state_flag: int) -> void:
+func _play_overlay_animation(_anim_id: int, state_flag: int) -> void:
+	# cmd 0x2F animation IDs belong to a separate overlay effect table, NOT
+	# CharExtractor's character sprite table (e.g. char anim 60/61 is Mia/Maya).
+	# Clear overlay on state_flag==0; keep ignored until overlay extractor exists.
 	if state_flag == 0:
 		_overlay_sprite.clear_sprite()
-	elif _anim_by_id.has(anim_id):
-		_apply_anim_id(_overlay_sprite, anim_id, false)
 
 
 func _set_typing_sfx_mode(_mode: int) -> void:
@@ -521,12 +581,10 @@ func _set_typing_sfx_mode(_mode: int) -> void:
 
 
 func _set_bg_anim(kind: int, value: int) -> void:
-	if kind == 0:
-		# Control flags: 0x1000 clears active bganim overlay, 0x2000 enables/shows it.
-		if value == 0x1000:
-			_overlay_sprite.clear_sprite()
-	elif _anim_by_id.has(value):
-		_apply_anim_id(_overlay_sprite, value, false)
+	# cmd 0x69 bganim values (e.g. 98, 625/626/627) are NOT character animation
+	# table IDs; never feed them to _apply_anim_id(_overlay_sprite).
+	if kind == 0 and value == 0x1000:
+		_overlay_sprite.clear_sprite()
 
 
 func _set_bg_blend(mode: int, _layer: int, alpha: int) -> void:
@@ -615,18 +673,24 @@ func _set_text_state(text: String, revealed_chars: int, color: int, centered: bo
 		_prompt_label.text = "▼" if awaiting_advance else ""
 
 
-func _screen_fade(_delay_ticks: int, mode: int, delta: int, target: int) -> void:
-	# 0=from_black, 1=to_black, 2=from_white, 3=to_white
-	var is_white := mode in [2, 3, 4]
+func _screen_fade(delay_ticks: int, mode: int, delta: int, target: int) -> void:
+	# Verified from AGYP script_01.bin:
+	#   mode 1 = fade IN from black (alpha target -> 0)
+	#   mode 2 = fade OUT to black  (alpha 0 -> target)
+	#   mode 3 = fade IN from white (flash: alpha target -> 0)
+	#   mode 4 = fade OUT to white  (alpha 0 -> target)
+	var is_white := mode == 3 or mode == 4
 	var rgb := Color(1, 1, 1) if is_white else Color(0, 0, 0)
 	var target_norm := clampf(float(target) / 31.0, 0.0, 1.0)
-	if mode == 1 or mode == 3:
+	if mode == 2 or mode == 4:
+		_fade_alpha = 0.0
 		_fade_target = target_norm
 	else:
 		_fade_alpha = target_norm
 		_fade_target = 0.0
 	_fade_rect.color = Color(rgb.r, rgb.g, rgb.b, _fade_alpha)
-	_fade_speed = maxf(1.5, float(maxi(1, delta)) * 2.0)
+	var step_per_tick := float(maxi(1, delta)) / 31.0
+	_fade_speed = step_per_tick * (DS_TICKS_PER_SECOND / maxf(1.0, float(delay_ticks)))
 
 
 func _screen_shake(ticks: int, intensity: int) -> void:
@@ -635,10 +699,19 @@ func _screen_shake(ticks: int, intensity: int) -> void:
 
 
 func _update_effects(delta: float) -> void:
-	if absf(_fade_alpha - _fade_target) > 0.01:
+	if absf(_fade_alpha - _fade_target) > 0.005:
 		_fade_alpha = move_toward(_fade_alpha, _fade_target, _fade_speed * delta)
 		var c := _fade_rect.color
 		_fade_rect.color = Color(c.r, c.g, c.b, _fade_alpha)
+	elif _fade_alpha != _fade_target:
+		_fade_alpha = _fade_target
+		var c := _fade_rect.color
+		_fade_rect.color = Color(c.r, c.g, c.b, _fade_alpha)
+	if _bg_active_atlas != null and _bg_scroll_vel != Vector2.ZERO:
+		_bg_scroll_pos += _bg_scroll_vel * delta
+		_bg_scroll_pos.x = clampf(_bg_scroll_pos.x, 0.0, maxf(0.0, _bg_tex_size.x - 256.0))
+		_bg_scroll_pos.y = clampf(_bg_scroll_pos.y, 0.0, maxf(0.0, _bg_tex_size.y - 192.0))
+		_bg_active_atlas.region = Rect2(_bg_scroll_pos, Vector2(256.0, 192.0))
 	if _bg_shift_vel != Vector2.ZERO:
 		var max_shift := _stage_root.size.y * 0.12
 		_bg_shift_offset += _bg_shift_vel * delta
