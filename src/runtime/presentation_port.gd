@@ -68,6 +68,22 @@ func play_voice_blip(_speaker_id: int) -> void:
 	pass
 
 
+func set_typing_sfx_mode(_mode: int) -> void:
+	pass
+
+
+func set_bg_anim(_kind: int, _value: int) -> void:
+	pass
+
+
+func set_bg_blend(_mode: int, _layer: int, _alpha: int) -> void:
+	pass
+
+
+func set_ui_transition(_mode: int, _param: int) -> void:
+	pass
+
+
 func show_evidence_popup(_evidence_id: int, _side: int) -> void:
 	pass
 

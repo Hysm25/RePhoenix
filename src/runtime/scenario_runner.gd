@@ -101,6 +101,10 @@ func restore_from_saved_state(saved_state: CaseStateScript) -> bool:
 		port.hide_person()
 	port.set_speaker(state.speaker_id, state.speaker_side)
 	port.set_textbox_visible(state.textbox_visible)
+	port.set_typing_sfx_mode(state.typing_sfx_mode)
+	port.set_bg_blend(state.bg_blend_mode, state.bg_blend_layer, state.bg_blend_alpha)
+	if state.bg_anim_kind != 0 or state.bg_anim_value != 0:
+		port.set_bg_anim(state.bg_anim_kind, state.bg_anim_value)
 	port.set_court_record_hidden(state.court_record_hidden)
 	port.set_lifebar_visible(state.lifebar_visible)
 	port.play_music(state.music_id, 0)
@@ -308,6 +312,25 @@ func _execute_command(cmd: Dictionary) -> void:
 			port.person_vanish(v_mode, v_speed)
 		"animation":
 			port.play_animation(int(cmd.get("id", 0)), int(cmd.get("state", 0)))
+		"cmd30":
+			state.typing_sfx_mode = int(cmd.get("mode", 0))
+			port.set_typing_sfx_mode(state.typing_sfx_mode)
+		"bganim":
+			var ba_args: Array = cmd.get("args", [])
+			state.bg_anim_kind = int(cmd.get("kind", ba_args[0] if ba_args.size() > 0 else 0))
+			state.bg_anim_value = int(cmd.get("value", ba_args[1] if ba_args.size() > 1 else 0))
+			port.set_bg_anim(state.bg_anim_kind, state.bg_anim_value)
+		"cmd6B":
+			var b_args: Array = cmd.get("args", [])
+			state.bg_blend_mode = int(cmd.get("mode", b_args[0] if b_args.size() > 0 else 0))
+			state.bg_blend_layer = int(cmd.get("layer", b_args[1] if b_args.size() > 1 else 0))
+			state.bg_blend_alpha = int(cmd.get("alpha", b_args[2] if b_args.size() > 2 else 0))
+			port.set_bg_blend(state.bg_blend_mode, state.bg_blend_layer, state.bg_blend_alpha)
+		"cmd74":
+			var u_args: Array = cmd.get("args", [])
+			var u_mode := int(cmd.get("mode", u_args[0] if u_args.size() > 0 else 0))
+			var u_param := int(cmd.get("param", u_args[1] if u_args.size() > 1 else 0))
+			port.set_ui_transition(u_mode, u_param)
 		"screen_fade":
 			port.screen_fade(int(cmd.get("delay", 0)), int(cmd.get("mode", 0)), int(cmd.get("delta", 0)), int(cmd.get("target", 31)))
 		"shake":

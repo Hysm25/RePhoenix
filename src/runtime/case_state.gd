@@ -26,6 +26,12 @@ var center_text: bool = false
 var text_color: int = 0 # 0=white, 1=red, 2=blue, 3=green
 var text_speed_ticks: int = 3 # DS ticks per character (default fallback when speed=255)
 var voice_sfx_enabled: bool = true
+var typing_sfx_mode: int = 0
+var bg_anim_kind: int = 0
+var bg_anim_value: int = 0
+var bg_blend_mode: int = 0
+var bg_blend_layer: int = 0
+var bg_blend_alpha: int = 0
 
 var music_id: int = 255 # 255 = stop/none
 var music_paused: bool = false
@@ -85,6 +91,12 @@ func to_dict() -> Dictionary:
 		"text_color": text_color,
 		"text_speed_ticks": text_speed_ticks,
 		"voice_sfx_enabled": voice_sfx_enabled,
+		"typing_sfx_mode": typing_sfx_mode,
+		"bg_anim_kind": bg_anim_kind,
+		"bg_anim_value": bg_anim_value,
+		"bg_blend_mode": bg_blend_mode,
+		"bg_blend_layer": bg_blend_layer,
+		"bg_blend_alpha": bg_blend_alpha,
 		"music_id": music_id,
 		"music_paused": music_paused,
 		"court_record_hidden": court_record_hidden,
@@ -122,6 +134,12 @@ func from_dict(data: Dictionary) -> bool:
 	text_color = int(data.get("text_color", 0))
 	text_speed_ticks = int(data.get("text_speed_ticks", 3))
 	voice_sfx_enabled = bool(data.get("voice_sfx_enabled", true))
+	typing_sfx_mode = int(data.get("typing_sfx_mode", 0))
+	bg_anim_kind = int(data.get("bg_anim_kind", 0))
+	bg_anim_value = int(data.get("bg_anim_value", 0))
+	bg_blend_mode = int(data.get("bg_blend_mode", 0))
+	bg_blend_layer = int(data.get("bg_blend_layer", 0))
+	bg_blend_alpha = int(data.get("bg_blend_alpha", 0))
 	music_id = int(data.get("music_id", 255))
 	music_paused = bool(data.get("music_paused", false))
 	court_record_hidden = bool(data.get("court_record_hidden", false))

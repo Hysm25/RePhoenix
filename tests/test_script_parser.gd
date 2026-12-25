@@ -57,15 +57,19 @@ func test_parse_synthetic_script_and_text_separation(_tree: SceneTree) -> void:
 func test_parse_rejects_malformed_and_preserves_unknown_cmds(_tree: SceneTree) -> void:
 	_assert_eq(ScriptParserScript.parse_script_bin(PackedByteArray([1, 2]))["ok"], false, "Reject tiny script")
 
-	# Unknown cmd6B (3 args) preserved safely
-	var sec0: Array[int] = [0x6B, 1, 2, 31, 0x0D]
+	# Normalized cmd6B (3 args) + truly unknown cmd75 (4 args) preserved safely
+	var sec0: Array[int] = [0x6B, 1, 2, 31, 0x75, 10, 20, 30, 40, 0x0D]
 	var raw := _build_script_bin([sec0])
 	var res := ScriptParserScript.parse_script_bin(raw, "unk")
 	_assert_eq(res["ok"], true, "Script with unknown cmd parsed")
 	var cmds: Array = res["sections"][0]
-	_assert_eq(cmds.size(), 1, "section_end stripped, cmd6B kept")
-	_assert_eq(cmds[0]["op"], "cmd6B", "Unknown op preserved")
-	_assert_eq(cmds[0]["args"], [1, 2, 31], "Unknown op args preserved")
+	_assert_eq(cmds.size(), 2, "section_end stripped, cmd6B and cmd75 kept")
+	_assert_eq(cmds[0]["op"], "cmd6B", "cmd6B op preserved")
+	_assert_eq(cmds[0]["mode"], 1, "cmd6B mode decoded")
+	_assert_eq(cmds[0]["layer"], 2, "cmd6B layer decoded")
+	_assert_eq(cmds[0]["alpha"], 31, "cmd6B alpha decoded")
+	_assert_eq(cmds[1]["op"], "cmd75", "Unknown op preserved")
+	_assert_eq(cmds[1]["args"], [10, 20, 30, 40], "Unknown op args preserved")
 
 
 static func _build_script_bin(sections: Array) -> PackedByteArray:

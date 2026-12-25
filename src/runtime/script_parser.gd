@@ -238,6 +238,8 @@ static func _normalize_command(
 			return {"op": op_name, "arg": args[0]}
 		0x2F: # animation
 			return {"op": op_name, "id": args[0], "state": args[1]}
+		0x30: # cmd30 (typing/voice SFX mode: e.g. 2 = typewriter/date stamp)
+			return {"op": op_name, "mode": args[0]}
 		0x36, 0x78, 0x7A: # jmp_far / cmd78 / jmp_far_nolife
 			var sp_idx := args[0] - num_sections
 			if sp_idx >= 0 and sp_idx < jumplut.size():
@@ -250,6 +252,12 @@ static func _normalize_command(
 			return {"op": op_name, "visible": args[0] != 0}
 		0x5D: # toggle_center_text
 			return {"op": op_name, "centered": args[0] != 0}
+		0x69: # bganim (background animation / control flag)
+			return {"op": op_name, "kind": args[0], "value": args[1]}
+		0x6B: # cmd6B (background blend/fade state preceding bganim)
+			return {"op": op_name, "mode": args[0], "layer": args[1], "alpha": args[2]}
+		0x74: # cmd74 (UI/sub-screen transition mode)
+			return {"op": op_name, "mode": args[0], "param": args[1]}
 		_:
 			var plain_args: Array[int] = []
 			for a in args:
