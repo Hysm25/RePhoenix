@@ -271,9 +271,10 @@ func _run_import_job(job: Dictionary) -> void:
 			return
 
 		if not bool(job["skip_bg"]):
+			var arm9 := RomValidatorScript.read_arm9_bytes(rom_path)
 			var bg_prog := func(done: int, total: int) -> void:
 				_update(State.EXTRACTING, "Extracting backgrounds (%d/%d)..." % [done, total], 0.12 + 0.30 * (float(done) / maxf(1.0, float(total))))
-			var bg_res := BgExtractorScript.extract_all(file0, staging_dir, files_map, int(job["bg_scan_start"]), int(job["bg_scan_end"]), cancel_cb, bg_prog)
+			var bg_res := BgExtractorScript.extract_all(file0, staging_dir, files_map, int(job["bg_scan_start"]), int(job["bg_scan_end"]), cancel_cb, bg_prog, arm9)
 			if bool(bg_res.get("cancelled", false)):
 				ContentStoreScript.remove_tree_recursive(staging_dir)
 				_cleanup_temp_source(rom_path, delete_temp)

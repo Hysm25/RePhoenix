@@ -197,6 +197,27 @@ static func read_fat_file(rom_path: String, fat_entry: Dictionary) -> PackedByte
 	return buf if buf.size() == size else PackedByteArray()
 
 
+static func read_arm9_bytes(rom_path: String) -> PackedByteArray:
+	var f := FileAccess.open(rom_path, FileAccess.READ)
+	if f == null:
+		return PackedByteArray()
+	var file_len := int(f.get_length())
+	if file_len < 0x30:
+		f.close()
+		return PackedByteArray()
+	f.seek(0x20)
+	var hdr := f.get_buffer(16)
+	var arm9_off := NdsCodecScript.read_u32_le(hdr, 0)
+	var arm9_size := NdsCodecScript.read_u32_le(hdr, 12)
+	if arm9_off < 0 or arm9_size <= 0 or arm9_off + arm9_size > file_len:
+		f.close()
+		return PackedByteArray()
+	f.seek(arm9_off)
+	var buf := f.get_buffer(arm9_size)
+	f.close()
+	return buf if buf.size() == arm9_size else PackedByteArray()
+
+
 static func _fail(result: Dictionary, code: String, msg: String) -> Dictionary:
 	result["ok"] = false
 	result["error_code"] = code
